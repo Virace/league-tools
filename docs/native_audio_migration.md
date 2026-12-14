@@ -81,7 +81,7 @@ for edge, owners in zip(result.edges, result.edge_banks):
 
 佐伊皮肤 1 的动作 1010273614 指向 Bank 2741854553 中的 615736971。显式加入基础 VO 库后，候选从 18 增至 30。两个库都声明此事件，查询时须传入原始 Bank 名。sources 列出参与解析的库，edge_banks 与 edges 逐项对应，未确认的目标库为 None。目标库有多个同身份来源时，status 为 ambiguous，ambiguous_banks 保留动作 ID 和可选库名。非播放动作仍不产生可交付的 media_ids。
 
-Wwise 125 的事件布局、恢复数量及损坏音频库的拒绝条件见 [BNK](formats_bnk.md)。
+Wwise 125 的 Map12 Crepe 音频库现在可列出全部 153 项。打开这种错位库会扫描一次 DATA。`has_data` 为真时仍应查看 `BNK.recovery_issues`。其中 141 项可以按记录读取，另外 12 项调用 `read_wem` 时抛出 `BNKFormatError`。有恢复问题时 `extract_files()` 在批量填充前失败。逐条处理示例、事件布局与恢复限制见 [BNK](formats_bnk.md)。
 
 ## 兼容边界
 

@@ -9,16 +9,15 @@
 # @Detail  : bnk文件解析, audio.bnk
 
 
+import logging
 from typing import Any, Dict, List, Optional, Set
 
-import logging
-
-from league_tools.core.section import MediaArchive, WemFile
 from league_tools.core.binary import BinaryReader
+from league_tools.core.section import MediaArchive, WemFile
 
-from .section import BKHD, DATA, DIDX
 from .framing import read_hirc_125
-
+from .recovery import RecoveryIssue, expanded_directory, recover_media
+from .section import BKHD, DATA, DIDX
 
 logger = logging.getLogger(__name__)
 
@@ -100,12 +99,15 @@ class BNK(MediaArchive):
     }
 
     __slots__ = [
-        "_sections",  # 存储解析后的所有区块
         "_bkhd_section",  # BKHD区块的直接引用
-        "_didx_section",  # DIDX区块的直接引用
         "_data_section",  # DATA区块的直接引用
+        "_didx_section",  # DIDX区块的直接引用
         "_files",  # 存储WEM文件列表
+        "_recovered",
+        "_sections",  # 存储解析后的所有区块
         "is_compatible",  # 是否与当前解析器兼容
+        "recovery_issues",
+        "restored_crlf",
     ]
 
     # 区块解析器映射（除BKHD外的其他区块）
@@ -128,6 +130,8 @@ class BNK(MediaArchive):
         self._files: List[WemFile] = []
         self.is_compatible = False
         self.restored_crlf = 0
+        self.recovery_issues: tuple[RecoveryIssue, ...] = ()
+        self._recovered = None
 
         # 1. 首先解析BKHD区块
         try:
@@ -230,6 +234,22 @@ class BNK(MediaArchive):
             logger.warning(f"BNK版本 {version} 不在支持列表中")
             return False
 
+    def _recover_expanded_audio(self, size: int) -> bool:
+        """仅对紧随 BKHD 的错位 DIDX 和末尾 DATA 尝试逐条恢复。"""
+        expanded = expanded_directory(self._data, size)
+        if expanded is None:
+            return False
+        directory, length, restored = expanded
+        index = DIDX(directory)
+        data_start = self._data.buffer.tell()
+        try:
+            self._recovered, self.recovery_issues, removed = recover_media(self._data, index.files, length)
+        except ValueError as exc:
+            raise BNKSectionError("DATA", f"BNK 125 @ {data_start}: {exc}") from exc
+        self._sections[b"DIDX"] = index
+        self.restored_crlf = restored + removed
+        return True
+
     def _parse_remaining_sections(self):
         """
         解析BKHD之后的其他区块
@@ -238,7 +258,7 @@ class BNK(MediaArchive):
         :raises BNKSectionError: 当特定区块解析失败时
         """
         try:
-            # 从当前位置继续读取剩余区块
+            first_section = self._data.buffer.tell()
             while not self._data.is_end():
                 # 读取区块标识和长度
                 pos = self._data.buffer.tell()
@@ -272,6 +292,15 @@ class BNK(MediaArchive):
 
                 # 获取对应的解析器
                 parser_class = self.SECTION_PARSERS.get(section_id)
+
+                if (
+                    section_id == b"DIDX"
+                    and parser_class is DIDX
+                    and self.get_soundbank_version() == 125
+                    and pos == first_section
+                    and self._recover_expanded_audio(section_length)
+                ):
+                    return
 
                 if parser_class:
                     # 解析已知区块
@@ -337,13 +366,24 @@ class BNK(MediaArchive):
 
     @property
     def has_data(self) -> bool:
-        return self._data_section is not None
+        """是否存在 DATA。受损库中不可读取的目录项见 recovery_issues。"""
+        return self._data_section is not None or self._recovered is not None
 
     def _read_payload(self, item: WemFile) -> bytes:
         if not self.has_data:
             raise BNKFormatError("内嵌媒体缺少 DATA")
         if self._data is None:
             raise ValueError("BNK 已关闭")
+        if self._recovered is not None:
+            span = self._recovered.get(item.offset)
+            if span is None:
+                raise BNKFormatError(f"媒体 {item.id} 的偏移 {item.offset} 不在恢复目录中")
+            if isinstance(span, RecoveryIssue):
+                raise BNKFormatError(f"媒体 {item.id} @ {span.source_offset}: {span.reason}")
+            try:
+                return span.read(self._data)
+            except ValueError as exc:
+                raise BNKFormatError(f"媒体 {item.id}: {exc}") from exc
         reader = self._data_section._data
         if min(item.offset, item.length) < 0 or item.offset + item.length > reader.end:
             raise BNKFormatError(f"媒体 {item.id} 超出 DATA")
@@ -372,9 +412,15 @@ class BNK(MediaArchive):
 
         如果BNK文件包含DATA区块，则返回的WemFile对象将包含完整的二进制数据。
         否则，只包含元数据（ID、偏移、长度）。
+        存在 recovery_issues 时在批量填充前抛出 BNKFormatError。
 
         :return: WemFile对象列表
         """
+        if self.recovery_issues:
+            raise BNKFormatError(
+                f"有 {len(self.recovery_issues)} 项媒体无法唯一还原，"
+                "请检查 recovery_issues 并用 read_wem 读取已确认的条目"
+            )
         if self.has_data:
             for record in self.files:
                 if record.data is None:
@@ -391,10 +437,9 @@ class BNK(MediaArchive):
         if not self._bkhd_section:
             return "无效的BNK文件（未找到或无法解析BKHD区块）"
 
-        section_count = len(self._sections)
-        parsed_sections = ", ".join(
-            [s.decode("ascii", errors="replace") for s in self._sections.keys()]
-        )
+        sections = [s.decode("ascii", errors="replace") for s in self._sections]
+        if self._recovered is not None:
+            sections.append(f"DATA 逐条恢复，{len(self.recovery_issues)} 项不可读")
 
         compatibility = "兼容" if self.is_compatible else "不兼容"
 
@@ -402,5 +447,5 @@ class BNK(MediaArchive):
             f"资源库ID: {self.get_soundbank_id()}, "
             f"版本: {self.get_soundbank_version()} ({compatibility}), "
             f"语言ID: {self.get_language_id()}, "
-            f"已解析区块数: {section_count} ({parsed_sections})"
+            f"已解析区块数: {len(sections)} ({', '.join(sections)})"
         )

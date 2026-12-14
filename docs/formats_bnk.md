@@ -17,9 +17,29 @@ BNK 各区块包含四字节标识、小端 uint32 长度和对应正文。媒�
 `NativeBank.restored_crlf` 和 `BNK.restored_crlf` 记录恢复数量。普通布局为 0。
 已与 wwiser 离线核对声音、动作、事件、随机及切换容器。其余 125 对象保留类型和 ID。
 
-音频库 DIDX 声明 153 项，按区块长度应在 1880 开始下一块，实际 DATA 标记在 1890。
-整份换行归一化后 DATA 仍少 32 字节。虽然 153 个 RIFF 标头的长度都与目录对应，无法定位哪些 CR 原本属于媒体。
-原始损坏库抛出带位置的区块错误，禁止通过扫描 DATA 标记交付字节。单独验证过的 125 DIDX 可列目录，缺 DATA 时不可取声。
+### 按 WEM 确认换行扩展
+
+Map12 音频库的 DIDX 声明 153 项。按区块长度下一块应从 1880 开始，顺序还原目录的 10 处 CRLF 后恰好在 1890 读到 DATA。整库删除 CRLF 中的 CR 会使 DATA 少 32 字节。
+
+只对紧跟 BKHD、声明末尾错位的 125 DIDX 尝试恢复。解析器按目录逻辑长度消费换行，要求紧接着出现 DATA，并用首末范围、相邻 RIFF 起点、WAVE 标识、声明长度和零填充核对各条边界。全局边界不可信时抛出 `BNKSectionError`。正常布局仍按需读媒体。恢复路径在打开时分段扫描一次 DATA，保留物理范围、校验值和恢复位置，选中后重读并校验该条。
+
+在单次扩展模型下，原有 CRLF 不变，独立 LF 前插入 CR。128 条按长度即可确定要移除所有扩展。另 13 条结合 Wwise Vorbis 的 RIFF 子块、配置包、首包位置、逐包长度与最大包长得到唯一解。剩余 12 条各有 2 至 5 个候选，同条的分包长度序列完全相同。没有未经转换的原件或独立摘要，无法证明编码正文逐字节等同于原件。若只能靠保留末包内的 CR 补足长度，也会因无法排除截断而拒绝。
+
+`files` 保留全部目录项，`has_data` 表示存在 DATA。`recovery_issues` 按不可读条目给出 `media_id`、相对 DATA 的逻辑 `offset`、相对 BNK 的物理 `source_offset`、`reason` 和 `candidates`（无法计数时为 `None`）。`read_wem` 读取这类条目时抛出 `BNKFormatError`。`extract_files()` 遇到恢复问题会在填充任何条目前拒绝整批。音频库的 `restored_crlf` 只统计目录与已确认可读条目实际移除的 CR，此样本为 6,731。
+
+```python
+from league_tools import BNK
+
+with BNK(wad.open_entry(entry)) as bank:
+    blocked = {issue.offset for issue in bank.recovery_issues}
+    for issue in bank.recovery_issues:
+        print(issue.media_id, issue.source_offset, issue.reason)
+    if bank.has_data:
+        for record in bank.files:
+            if record.offset not in blocked:
+                payload = bank.read_wem(record)
+                print(record.id, len(payload))
+```
 
 ## 区块详解
 
