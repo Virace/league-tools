@@ -15,22 +15,22 @@ def _run_python_inline(script: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_package_import_disables_default_loguru_sink() -> None:
+def test_package_is_quiet_by_default() -> None:
     result = _run_python_inline(
-        "from league_tools.utils.wwiser import WwiserManager;"
-        "WwiserManager(auto_download=False)"
+        "from league_tools import BIN;"
+        "BIN(b'invalid', strict=False)"
     )
-    assert "未找到wwiser.pyz" not in result.stderr
+    assert result.stderr == ""
 
 
 def test_enable_logging_can_manually_open_output() -> None:
     result = _run_python_inline(
         "from league_tools import enable_logging;"
-        "from league_tools.utils.wwiser import WwiserManager;"
+        "from league_tools import BIN;"
         "enable_logging();"
-        "WwiserManager(auto_download=False)"
+        "BIN(b'invalid', strict=False)"
     )
-    assert "league_tools.utils.wwiser" in result.stderr
+    assert "league_tools.formats.bin.parser" in result.stderr
 
 
 def test_enable_and_disable_logging_state() -> None:

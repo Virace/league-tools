@@ -7,30 +7,35 @@ https://github.com/CommunityDragon/CDTB/blob/master/cdtb/wad.py
 
 import gzip
 import os
+import struct
 import threading
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import AnyStr, Callable, Dict, List, Optional, Union
 
 import xxhash
-import zstd
-from loguru import logger
+import logging
 
-from league_tools.core import BinaryReader
-from league_tools.core.binary import BinaryWriter
-from league_tools.core.section import SectionNoId
+from league_tools.core.section import Archive
 from league_tools.formats.wad.builder import (
     TYPE_RAW,
     V34_ENTRY_SIZE,
     V34_HEADER_SIZE,
     WAD_MAGIC,
     WAD_VERSION,
+    atomic_writer,
     compress_for_store,
     entry_checksum,
     pack_entry_v34,
 )
 from league_tools.utils.type_hints import StrPath
+
+from .codec import backend
+from league_tools.core.window import EntryWindow
+
+
+logger = logging.getLogger(__name__)
 
 
 class MalformedSubchunkError(Exception):
@@ -38,6 +43,25 @@ class MalformedSubchunkError(Exception):
 
     def __init__(self, message=""):
         super().__init__(message or "无效的子块数据")
+
+
+@dataclass(frozen=True, slots=True)
+class _Block:
+    index: int
+    offset: int
+    start: int
+    stored: int
+    size: int
+    checksum: int
+
+    def decode(self, data: bytes) -> bytes:
+        if xxhash.xxh3_64_intdigest(data) != self.checksum:
+            raise MalformedSubchunkError(f"块 {self.index} 校验失败")
+        if self.stored != self.size:
+            data = backend().decompress(data)
+        if len(data) != self.size:
+            raise MalformedSubchunkError(f"块 {self.index} 解压长度不符")
+        return data
 
 
 @dataclass
@@ -66,18 +90,13 @@ class WADSection:
     sha256: Optional[int] = None
 
     def __post_init__(self):
+        self._ordinal = -1
         self.subchunk_count = (self.type & 0xF0) >> 4
         self.type = self.type & 0xF
         self.path = None  # 文件路径，通过哈希表解析
 
-        logger.trace(
-            f"初始化WADSection: hash={self.path_hash}, offset={self.offset}, "
-            f"大小={self.size}(压缩:{self.compressed_size}), 类型={self.type}, "
-            f"子块数={self.subchunk_count}"
-        )
 
-
-class WadHeaderAnalyzer(SectionNoId):
+class WadHeaderAnalyzer(Archive):
     """
     文件头分析
     用来计算文件头大小，只需要4 + 268 + 4 字节
@@ -96,7 +115,7 @@ class WadHeaderAnalyzer(SectionNoId):
             logger.error(error_msg)
             raise ValueError(error_msg)
 
-        if self.version[0] > 3:
+        if not 1 <= self.version[0] <= 3:
             error_msg = f"不支持的WAD文件版本: {self.version}"
             logger.error(error_msg)
             raise ValueError(error_msg)
@@ -111,9 +130,6 @@ class WadHeaderAnalyzer(SectionNoId):
         # 计算头部大小
         if self.version[0] == 1:
             self.header_size += self.file_count * 24
-        elif self.version[0] == 3 and self.version[1] > 3:
-            # 版本3.3以上使用新的结构
-            self.header_size += self.file_count * 32
         else:
             self.header_size += self.file_count * 32
 
@@ -122,18 +138,20 @@ class WadHeaderAnalyzer(SectionNoId):
     def _v1(self):
         _entry_header_offset, _entry_header_cell_size, file_count = self._data.customize("<HHL", False)
         self.header_size += 8
-        logger.trace(f"解析v1头部: entry_offset={_entry_header_offset}, cell_size={_entry_header_cell_size}")
+        logger.debug(f"解析v1头部: entry_offset={_entry_header_offset}, cell_size={_entry_header_cell_size}")
         return file_count
 
     def _v2(self):
         ECDSA_length = self._data.customize("<B")
+        if ECDSA_length is None or ECDSA_length > 83:
+            raise ValueError("WAD 签名长度无效")
         _ECDSA = self._data.bytes(ECDSA_length)
         _ECDSA_padding = self._data.bytes(83 - ECDSA_length)
         _files_checksum, _entry_header_offset, _entry_header_cell_size, file_count = self._data.customize(
             "<QHHL", False
         )
         self.header_size += 100
-        logger.trace(
+        logger.debug(
             f"解析v2头部: ECDSA长度={ECDSA_length}, 文件校验和={_files_checksum:x}, "
             f"entry_offset={_entry_header_offset}, cell_size={_entry_header_cell_size}"
         )
@@ -147,7 +165,7 @@ class WadHeaderAnalyzer(SectionNoId):
         _ECDSA = self._data.bytes(256)
         _files_checksum, file_count = self._data.customize("<QL", False)
         self.header_size += 268
-        logger.trace(f"解析v3头部: 文件校验和={_files_checksum:x}")
+        logger.debug(f"解析v3头部: 文件校验和={_files_checksum:x}")
         return file_count
 
 
@@ -160,47 +178,52 @@ class WAD(WadHeaderAnalyzer):
 
     thread_safe_reads = True
 
+    def __init__(self, data):
+        self._read_lock = threading.RLock()
+        super().__init__(data)
+
+    def close(self):
+        with self._read_lock:
+            super().close()
+
     def _read(self):
-        """读取目录并初始化本次打开的读取锁，原位重建时使旧索引失效。"""
+        """读取目录，原位重建时使旧索引失效。"""
+        self._source = getattr(self._data.buffer, "name", "<WAD>")
         # rebuild 原位替换后会重新初始化对象，旧目录索引不能继续使用。
         self.__dict__.pop("_file_index", None)
-        self._read_lock = threading.Lock()
+        self.__dict__.pop("_entries", None)
+        self.__dict__.pop("subchunk_toc", None)
         logger.debug("开始解析WAD文件结构")
         super()._read()
 
-        # 根据版本解析文件条目
-        if self.version[0] == 1:
-            logger.debug(f"使用v1格式解析 {self.file_count} 个文件条目")
-            self.files = [WADSection(*self._data.customize("<QIIII", False)) for _ in range(self.file_count)]
-        elif self.version[0] == 3 and self.version[1] > 3:
-            # 版本3.3以上
-            logger.debug(f"使用v3.{self.version[1]}格式(增强格式)解析 {self.file_count} 个文件条目")
-            self.files = []
-            for i in range(self.file_count):
-                path_hash, offset, compressed_size, size, type, subchunk_index_hi, subchunk_index_lo, checksum = (
-                    self._data.customize("<QIIIBBHQ", False)
-                )
-                subchunk_index = subchunk_index_lo + (subchunk_index_hi << 16)
-                logger.trace(f"文件条目 #{i + 1}: hash={path_hash:x}, offset={offset}, 子块索引={subchunk_index}")
-                self.files.append(
-                    WADSection(path_hash, offset, compressed_size, size, type, False, subchunk_index, checksum)
-                )
-        else:
-            logger.debug(f"使用标准格式解析 {self.file_count} 个文件条目")
-            self.files = [WADSection(*self._data.customize("<QIIIB?HQ", False)) for _ in range(self.file_count)]
+        if self.header_size > self._data.end:
+            raise ValueError("WAD 目录越界")
 
+        # 一次读取目录，避免逐项定位、拆包和构造跟踪日志。
+        stride = 24 if self.version[0] == 1 else 32
+        directory = self._data.bytes(stride * self.file_count)
+        if len(directory) != stride * self.file_count:
+            raise EOFError("WAD 目录截断")
+        if self.version[0] == 3 and self.version[1] > 3:
+            self.files = [
+                WADSection(key, offset, stored, size, kind, False, (hi << 16) | lo, checksum)
+                for key, offset, stored, size, kind, hi, lo, checksum in struct.iter_unpack("<QIIIBBHQ", directory)
+            ]
+        else:
+            fmt = "<QIIII" if self.version[0] == 1 else "<QIIIB?HQ"
+            self.files = [WADSection(*row) for row in struct.iter_unpack(fmt, directory)]
+
+        for ordinal, entry in enumerate(self.files):
+            entry._ordinal = ordinal
         logger.debug(f"WAD文件解析完成，共 {len(self.files)} 个文件条目")
 
-        # 统计各类型文件数量
-        type_counts = {}
-        for f in self.files:
-            type_counts[f.type] = type_counts.get(f.type, 0) + 1
-        logger.debug(f"文件类型统计: {type_counts}")
-
     @cached_property
-    def _file_index(self) -> Dict[int, WADSection]:
+    def _entries(self) -> dict[int, list[WADSection]]:
         """在第一次路径提取时建立索引，后续批次复用同一目录。"""
-        return {item.path_hash: item for item in self.files}
+        result = {}
+        for entry in self.files:
+            result.setdefault(entry.path_hash, []).append(entry)
+        return result
 
     @staticmethod
     def get_hash(path: str) -> int:
@@ -230,73 +253,154 @@ class WAD(WadHeaderAnalyzer):
         """
         return self.get_hash(path)
 
-    def _decompress_subchunks(self, file: WADSection, data: bytes) -> bytes:
-        """
-        解压缩类型为 4 的文件（包含子块）。
+    @cached_property
+    def _file_index(self):
+        """旧批量接口继续按最后一条匹配。"""
+        return {key: entries[-1] for key, entries in self._entries.items()}
 
-        :param file: 要解压缩的 WADSection 对象。
-        :param data: 压缩的数据。
-        :return: 解压缩后的数据。
-        :raises MalformedSubchunkError: 当子块数据解压失败时。
-        """
-        logger.debug(f"开始解压类型4文件，包含 {file.subchunk_count} 个子块，数据大小 {len(data)} 字节")
+    def find_entries(self, key: str | int) -> tuple[WADSection, ...]:
+        """保留目录顺序和同哈希的所有来源。"""
+        return tuple(self._entries.get(self.get_hash(key) if isinstance(key, str) else key, ()))
 
-        # 创建BinaryReader来处理数据
-        data_reader = BinaryReader(data)
-        offset = 0
-        decompressed_data = bytearray()
+    def get_entry(self, key: str | int) -> WADSection:
+        """按包内路径或整数哈希定位，缺失时抛出 KeyError。"""
+        entries = self.find_entries(key)
+        if not entries:
+            raise KeyError(key)
+        if len(entries) > 1:
+            raise ValueError(f"WAD 路径哈希不唯一 {key}")
+        return entries[0]
 
-        for i in range(file.subchunk_count):
-            try:
-                # 设置位置到正确的偏移量
-                data_reader.seek(offset, 0)
-                # 读取子块头部: 压缩大小和未压缩大小
-                comp_size, uncomp_size = data_reader.customize("<II", False)
-                offset += 8  # 跳过头部
+    def _validate_entry(self, entry: WADSection):
+        if self._data is None:
+            raise ValueError("WAD 已关闭")
+        i = entry._ordinal
+        if not 0 <= i < len(self.files) or self.files[i] is not entry:
+            raise ValueError("WAD 条目不属于当前目录或已失效")
 
-                logger.trace(
-                    f"子块 #{i + 1}: 压缩大小={comp_size}字节, 未压缩大小={uncomp_size}字节, 偏移={offset - 8}"
+    def _read_at(self, offset: int, length: int, *, entry=None) -> bytes:
+        with self._read_lock:
+            if entry is not None:
+                self._validate_entry(entry)
+            if offset < self.header_size or length < 0 or offset + length > self._data.end:
+                raise ValueError("WAD 数据越界")
+            self._data.seek(offset, 0)
+            data = self._data.bytes(length)
+        if len(data) != length:
+            raise EOFError("WAD 数据截断")
+        return data
+
+    def open_entry(self, entry: WADSection):
+        """独立游标。类型 0 按范围读，类型 4 按块读，类型 1、3 整条解压。"""
+        with self._read_lock:
+            self._validate_entry(entry)
+            start = entry.offset
+            if start < self.header_size or start + entry.compressed_size > self._data.end:
+                raise ValueError("WAD 条目越界")
+            if entry.type == 4:
+                blocks = self._blocks(entry)
+
+        if entry.type == 0:
+            if entry.size != entry.compressed_size:
+                raise ValueError("原始条目长度不一致")
+
+            def read_at(pos, count):
+                return self._read_at(start + pos, count, entry=entry)
+
+        elif entry.type == 4:
+
+            @lru_cache(maxsize=2)
+            def load(block):
+                data = self._read_at(start + block.offset, block.stored, entry=entry)
+                return block.decode(data)
+
+            def read_at(pos, count):
+                end = pos + count
+                return b"".join(
+                    load(block)[max(0, pos - block.start) : end - block.start]
+                    for block in blocks
+                    if block.start < end and pos < block.start + block.size
                 )
+        else:
+            data = self.read_entry(entry)
 
-                # 读取子块数据
-                data_reader.seek(offset, 0)
-                subchunk_data = data_reader.bytes(comp_size)
-                if len(subchunk_data) < comp_size:
-                    logger.warning(f"子块 #{i + 1} 数据不足: 需要{comp_size}字节，实际{len(subchunk_data)}字节")
+            def read_at(pos, count):
+                return data[pos : pos + count]
 
-                offset += comp_size
+        def validate():
+            with self._read_lock:
+                self._validate_entry(entry)
 
-                # 处理子块数据
-                if comp_size == uncomp_size:
-                    # 数据未压缩
-                    logger.trace(f"子块 #{i + 1} 未压缩，直接添加")
-                    decompressed_data.extend(subchunk_data)
-                else:
-                    # 使用zstd解压
-                    try:
-                        logger.trace(f"子块 #{i + 1} 使用zstd解压")
-                        decompressed_chunk = zstd.decompress(subchunk_data)
-                        if len(decompressed_chunk) != uncomp_size:
-                            logger.warning(
-                                f"子块 #{i + 1} 解压后大小不匹配: 期望{uncomp_size}, 实际{len(decompressed_chunk)}"
-                            )
-                        decompressed_data.extend(decompressed_chunk)
-                    except Exception as e:
-                        error_msg = f"子块 #{i + 1} zstd解压失败: {e}"
-                        logger.error(error_msg)
-                        raise MalformedSubchunkError(error_msg)
+        window = EntryWindow(entry.size, read_at, validate=validate)
+        window.source = f"{self._source}#{entry.path_hash:016x}[{entry._ordinal}]"
+        return window
 
-            except Exception as e:
-                if not isinstance(e, MalformedSubchunkError):
-                    error_msg = f"子块 #{i + 1} 解析失败: {e}"
-                    logger.error(error_msg)
-                    raise MalformedSubchunkError(error_msg)
-                raise
+    def read_entry(self, entry: WADSection) -> bytes:
+        """完整读取一个条目，严格报告格式和长度错误。"""
+        stored = self._read_at(entry.offset, entry.compressed_size, entry=entry)
+        return self._decode(entry, stored)
 
-        logger.debug(f"成功解压所有子块，解压后总大小: {len(decompressed_data)} 字节")
-        return bytes(decompressed_data)
+    def _decode(self, entry: WADSection, stored: bytes) -> bytes:
+        if len(stored) != entry.compressed_size:
+            raise ValueError("WAD 存储长度不一致")
+        if entry.type == 0:
+            data = stored
+        elif entry.type == 1:
+            data = gzip.decompress(stored)
+        elif entry.type == 3:
+            data = backend().decompress(stored)
+        elif entry.type == 4:
+            data = self._decompress_subchunks(entry, stored)
+        else:
+            raise ValueError(f"无法读取条目类型 {entry.type}")
+        if len(data) != entry.size:
+            raise ValueError(f"WAD 逻辑长度不一致，期望 {entry.size}，实际 {len(data)}")
+        return data
 
-    def extract_by_section(self, file: WADSection, file_path: StrPath, raw: bool = False, data: bytes = None):
+    @cached_property
+    def subchunk_toc(self) -> bytes:
+        """按客户端相对路径查找块表。非标准路径可显式赋值解压后的表。"""
+        name = str(getattr(self._data.buffer, "name", "")).lower().replace("\\", "/")
+        relative = name.rsplit("/data/final/", 1)[-1]
+        if relative != name:
+            relative = "data/final/" + relative
+        key = relative.removesuffix(".client") + ".subchunktoc"
+        matches = self.find_entries(key)
+        if len(matches) != 1 or matches[0].type not in (0, 3):
+            raise MalformedSubchunkError(f"找不到可读取的块表 {key}")
+        return self.read_entry(matches[0])
+
+    def _blocks(self, file: WADSection):
+        toc = self.subchunk_toc
+        first = file.first_subchunk_index
+        count = file.subchunk_count
+        if first is None or first < 0 or not count or len(toc) % 16 or first + count > len(toc) // 16:
+            raise MalformedSubchunkError("块表范围无效")
+        blocks = []
+        offset = start = 0
+        for i in range(first, first + count):
+            stored, size, checksum = struct.unpack_from("<IIQ", toc, i * 16)
+            blocks.append(_Block(i, offset, start, stored, size, checksum))
+            offset += stored
+            start += size
+        if offset != file.compressed_size or start != file.size:
+            raise MalformedSubchunkError("块表与条目长度不符")
+        return blocks
+
+    def _decompress_subchunks(self, file: WADSection, data: bytes) -> bytes:
+        if len(data) != file.compressed_size:
+            raise MalformedSubchunkError("条目存储长度不符")
+        if file._ordinal >= 0:
+            with self._read_lock:
+                self._validate_entry(file)
+                blocks = self._blocks(file)
+        else:
+            blocks = self._blocks(file)
+        return b"".join(block.decode(data[block.offset : block.offset + block.stored]) for block in blocks)
+
+    def extract_by_section(
+        self, file: WADSection, file_path: StrPath, raw: bool = False, data: bytes | None = None
+    ):
         """提取一个条目，读取完成后在锁外解压与写出。
 
         Args:
@@ -312,54 +416,13 @@ class WAD(WadHeaderAnalyzer):
             f"提取文件: hash={file.path_hash:x}, 类型={file.type}, 大小={file.size}(压缩:{file.compressed_size})"
         )
 
-        if not data:
-            logger.trace(f"从偏移 {file.offset} 读取 {file.compressed_size} 字节")
-            # seek/read 必须是同一临界区；读取结束即释放，避免串行化解压和写盘。
+        if data is None or file._ordinal >= 0:
             with self._read_lock:
-                self._data.seek(file.offset, 0)
-                compressed_data = self._data.bytes(file.compressed_size)
-        else:
-            logger.trace("使用提供的压缩数据")
-            compressed_data = data
-        # https://github.com/Pupix/lol-wad-parser/blob/2de5a9dafb77b7165b568316d5c1b1f8b5e898f2/lib/extract.js#L11
-        # https://github.com/CommunityDragon/CDTB/blob/2663610ed10a2f5fdeeadc5860abca275bcd6af6/cdragontoolbox/wad.py#L82
-
+                self._validate_entry(file)
+        if file.type == 2:
+            return None
         try:
-            if file.type == 0:
-                logger.debug("文件类型0: 无压缩")
-                data = compressed_data
-            elif file.type == 1:
-                logger.debug("文件类型1: gzip压缩")
-                data = gzip.decompress(compressed_data)
-                logger.trace(f"gzip解压: {file.compressed_size} -> {len(data)} 字节")
-            elif file.type == 2:
-                logger.debug("文件类型2: 文件重定向")
-                data_reader = BinaryReader(compressed_data)
-                n = data_reader.customize("<L")
-                data_reader.skip(4)
-                target = data_reader.bytes(4 + n).rstrip(b"\0").decode("utf-8")
-                logger.debug(f"文件重定向: {target}")
-                return None
-            elif file.type == 3:
-                logger.debug("文件类型3: zstd压缩")
-                data = zstd.decompress(compressed_data)
-                logger.trace(f"zstd解压: {file.compressed_size} -> {len(data)} 字节")
-            elif file.type == 4:
-                logger.debug(f"文件类型4: 包含 {file.subchunk_count} 个子块的zstd压缩")
-                try:
-                    data = self._decompress_subchunks(file, compressed_data)
-                except MalformedSubchunkError as e:
-                    logger.error(f"解压子块失败: {e}")
-                    return None
-            else:
-                error_msg = f"不支持的文件类型: {file.type}"
-                logger.error(error_msg)
-                raise ValueError(error_msg)
-
-            # 验证解压后大小
-            if data and len(data) != file.size:
-                logger.warning(f"解压后数据大小不匹配: 期望{file.size}, 实际{len(data)}")
-
+            data = self.read_entry(file) if data is None else self._decode(file, data)
         except Exception as e:
             logger.error(f"解压缩文件失败: {e}")
             return None
@@ -407,10 +470,10 @@ class WAD(WadHeaderAnalyzer):
                 logger.debug(f"找到匹配文件: hash={path_hash:x}, 偏移={matched_file.offset}")
                 if callable(out_dir):
                     file_path = out_dir(path)
-                    logger.trace(f"使用路径生成函数，结果: {file_path}")
+                    logger.debug(f"使用路径生成函数，结果: {file_path}")
                 else:
                     file_path = Path(out_dir) / path
-                    logger.trace(f"输出路径: {file_path}")
+                    logger.debug(f"输出路径: {file_path}")
                 result = self.extract_by_section(matched_file, file_path, raw)
                 results.append(result)
             else:
@@ -468,8 +531,20 @@ class WAD(WadHeaderAnalyzer):
         :param strict: True 时任一替换目标未命中抛 KeyError；False 时跳过并告警
         :return: 输出文件路径
         """
-        file_index = {item.path_hash: item for item in self.files}
+        with self._read_lock:
+            if self._data is None:
+                raise ValueError("WAD 已关闭")
+            return self._rebuild(replacements, output, strict)
 
+    def _replace_source(self, temporary, output):
+        """Windows 替换前释放源句柄。替换失败也重新打开原包。"""
+        self.close()
+        try:
+            os.replace(temporary, output)
+        finally:
+            super().__init__(output)
+
+    def _rebuild(self, replacements, output, strict):
         resolved: Dict[int, tuple] = {}
         missing = []
         for key, data in replacements.items():
@@ -479,9 +554,12 @@ class WAD(WadHeaderAnalyzer):
                 path_hash = self.get_hash(key)
             else:
                 path_hash = key
-            if path_hash not in file_index:
+            matches = self._entries.get(path_hash)
+            if not matches:
                 missing.append(key)
                 continue
+            if len(matches) != 1 or path_hash in resolved:
+                raise ValueError(f"WAD 替换目标不唯一 {path_hash:016x}")
             if not isinstance(data, bytes):
                 data = Path(data).read_bytes()
             resolved[path_hash] = (data, name_hint)
@@ -498,72 +576,60 @@ class WAD(WadHeaderAnalyzer):
                 raise ValueError("WAD 非文件来源, rebuild 必须指定 output")
             output = src_path
         output = Path(output)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = output.with_name(output.name + ".tmp")
+        overwrite_source = bool(src_path) and output.exists() and os.path.samefile(src_path, output)
 
         entries = sorted(self.files, key=lambda f: f.path_hash)
         logger.debug(f"开始重写WAD: {len(entries)} 个条目, 替换 {len(resolved)} 个")
-        try:
-            with BinaryWriter(tmp_path) as writer:
-                writer.bytes(WAD_MAGIC)
-                writer.customize("<BB", *WAD_VERSION)
-                writer.bytes(b"\x00" * 256)
-                writer.customize("<Q", 0)
-                writer.customize("<L", len(entries))
-                writer.bytes(b"\x00" * (V34_ENTRY_SIZE * len(entries)))
+        with atomic_writer(output, replace=self._replace_source if overwrite_source else None) as writer:
+            writer.bytes(WAD_MAGIC)
+            writer.customize("<BB", *WAD_VERSION)
+            writer.bytes(b"\x00" * 256)
+            writer.customize("<Q", 0)
+            writer.customize("<L", len(entries))
+            writer.bytes(b"\x00" * (V34_ENTRY_SIZE * len(entries)))
 
-                toc = []
-                new_dedup: Dict[int, int] = {}  # 新数据 checksum -> 新 offset
-                # (旧 offset, 存储大小) -> 新 offset。空条目可能与真实数据共享
-                # 同一 offset,仅按 offset 去重会让真实条目指向未写入的数据
-                moved: Dict[tuple, int] = {}
-                for entry in entries:
-                    if entry.path_hash in resolved:
-                        data, name_hint = resolved[entry.path_hash]
-                        compression = "raw" if entry.type == TYPE_RAW else "auto"
-                        stored, entry_type = compress_for_store(data, name_hint, compression)
-                        checksum = entry_checksum(stored)
-                        offset = new_dedup.get(checksum)
-                        if offset is None:
-                            offset = writer.tell()
-                            writer.bytes(stored)
-                            new_dedup[checksum] = offset
-                        toc.append(
-                            pack_entry_v34(entry.path_hash, offset, len(stored), len(data), entry_type, 0, 0, checksum)
+            toc = []
+            new_dedup: Dict[int, int] = {}  # 新数据 checksum -> 新 offset
+            # (旧 offset, 存储大小) -> 新 offset。空条目可能与真实数据共享
+            # 同一 offset,仅按 offset 去重会让真实条目指向未写入的数据
+            moved: Dict[tuple, int] = {}
+            for entry in entries:
+                if entry.path_hash in resolved:
+                    data, name_hint = resolved[entry.path_hash]
+                    compression = "raw" if entry.type == TYPE_RAW else "auto"
+                    stored, entry_type = compress_for_store(data, name_hint, compression)
+                    checksum = entry_checksum(stored)
+                    offset = new_dedup.get(checksum)
+                    if offset is None:
+                        offset = writer.tell()
+                        writer.bytes(stored)
+                        new_dedup[checksum] = offset
+                    toc.append(
+                        pack_entry_v34(entry.path_hash, offset, len(stored), len(data), entry_type, 0, 0, checksum)
+                    )
+                else:
+                    moved_key = (entry.offset, entry.compressed_size)
+                    offset = moved.get(moved_key)
+                    if offset is None:
+                        stored = self._read_at(entry.offset, entry.compressed_size)
+                        offset = writer.tell()
+                        writer.bytes(stored)
+                        moved[moved_key] = offset
+                    toc.append(
+                        pack_entry_v34(
+                            entry.path_hash,
+                            offset,
+                            entry.compressed_size,
+                            entry.size,
+                            entry.type,
+                            entry.subchunk_count,
+                            entry.first_subchunk_index or 0,
+                            entry.sha256 or 0,
                         )
-                    else:
-                        moved_key = (entry.offset, entry.compressed_size)
-                        offset = moved.get(moved_key)
-                        if offset is None:
-                            self._data.seek(entry.offset, 0)
-                            stored = self._data.bytes(entry.compressed_size)
-                            offset = writer.tell()
-                            writer.bytes(stored)
-                            moved[moved_key] = offset
-                        toc.append(
-                            pack_entry_v34(
-                                entry.path_hash,
-                                offset,
-                                entry.compressed_size,
-                                entry.size,
-                                entry.type,
-                                entry.subchunk_count,
-                                entry.first_subchunk_index or 0,
-                                entry.sha256 or 0,
-                            )
-                        )
+                    )
 
-                writer.seek(V34_HEADER_SIZE)
-                writer.bytes(b"".join(toc))
-
-            overwrite_source = bool(src_path) and output.exists() and os.path.samefile(src_path, output)
-            if overwrite_source:
-                self._data.close()
-            os.replace(tmp_path, output)
-            if overwrite_source:
-                self.__init__(str(output))
-        finally:
-            tmp_path.unlink(missing_ok=True)
+            writer.seek(V34_HEADER_SIZE)
+            writer.bytes(b"".join(toc))
 
         logger.debug(f"重写完成: {output}")
         return output

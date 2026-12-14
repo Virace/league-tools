@@ -14,8 +14,6 @@ from league_tools import (
     WPK,
     WAD,
     WADBuilder,
-    WwiserHIRC,
-    WwiserManager,
     AudioEventMapper,
     AudioMapping,
     MappingAnalyzer,
@@ -25,7 +23,7 @@ from league_tools import (
 )
 ```
 
-音频事件映射默认推荐 `NativeHIRC`；如果你需要完整 XML/HIRC 结构或调试信息，再切到 `WwiserHIRC`。
+运行时 HIRC 统一使用 NativeHIRC。参阅[单事件和按需读取](native_audio_migration.md)。
 
 ## 2. 四种格式最小示例
 

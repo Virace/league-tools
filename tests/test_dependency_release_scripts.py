@@ -26,10 +26,10 @@ def test_dependency_automation_config_groups_runtime_and_blocks_dev_updates() ->
 
     assert 'package-ecosystem: "github-actions"' not in dependabot
     assert "runtime-dependencies:" in dependabot
-    for name in ["xxhash", "loguru", "zstd", "lxml", "quick-xmltodict", "urllib3"]:
+    for name in ["xxhash", "zstd"]:
         assert f'- "{name}"' in dependabot
     assert "development-dependencies:" in dependabot
-    for name in ["psutil", "pytest"]:
+    for name in ["psutil", "pytest", "lxml", "tomli"]:
         assert f'- "{name}"' in dependabot
 
     assert "runtimeGroupUpdate" in automerge

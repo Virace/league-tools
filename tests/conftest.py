@@ -61,28 +61,21 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="随机种子（可选）",
     )
     group.addoption(
-        "--fixture-no-xml",
-        action="store_true",
-        default=False,
-        help="不生成 XML",
-    )
-    group.addoption(
         "--fixture-include-root-bin",
         action="store_true",
         default=False,
         help="提取 root.bin",
     )
     group.addoption(
+        "--fixture-keep-temp",
+        action="store_true",
+        help="保留提取中间文件在样本输出目录内",
+    )
+    group.addoption(
         "--fixture-no-clean",
         action="store_true",
         default=False,
         help="不清空样本输出目录",
-    )
-    group.addoption(
-        "--fixture-no-auto-download-wwiser",
-        action="store_true",
-        default=False,
-        help="禁用自动下载 wwiser",
     )
 
 
@@ -122,16 +115,20 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     if seed is not None and str(seed).strip():
         cmd.extend(["--seed", str(seed)])
 
-    if config.getoption("--fixture-no-xml"):
-        cmd.append("--no-generate-xml")
     if config.getoption("--fixture-include-root-bin"):
         cmd.append("--include-root-bin")
     if config.getoption("--fixture-no-clean"):
         cmd.append("--no-clean")
-    if config.getoption("--fixture-no-auto-download-wwiser"):
-        cmd.append("--no-auto-download-wwiser")
+    if config.getoption("--fixture-keep-temp"):
+        cmd.append("--keep-temp")
 
     try:
         subprocess.run(cmd, check=True, cwd=repo_root)
     except subprocess.CalledProcessError as exc:
         pytest.exit(f"样本提取失败，退出码 {exc.returncode}", returncode=exc.returncode)
+
+
+@pytest.fixture(scope="session")
+def fixture_root(pytestconfig: pytest.Config) -> Path:
+    """样本生成与验收共用同一目录。"""
+    return Path(pytestconfig.rootpath) / pytestconfig.getoption("--fixture-output")

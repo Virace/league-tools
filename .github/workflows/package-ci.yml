@@ -11,7 +11,10 @@ permissions:
 
 jobs:
   test:
-    name: Test and Build
+    name: Test and Build (${{ matrix.python }})
+    strategy:
+      matrix:
+        python: ["3.10", "3.15"]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -20,7 +23,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v8.2.0
@@ -31,7 +34,11 @@ jobs:
         run: uv lock --check
 
       - name: Run tests
-        run: uv run pytest -q
+        run: uv run --python ${{ matrix.python }} pytest -q
+
+      - name: Verify developer XML reader
+        if: matrix.python == '3.15'
+        run: uv run --locked --group reference pytest -q tools/wwiser
 
       - name: Build distributions
         run: uv build

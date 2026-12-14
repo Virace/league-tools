@@ -14,11 +14,7 @@ updates:
       runtime-dependencies:
         patterns:
           - "xxhash"
-          - "loguru"
           - "zstd"
-          - "lxml"
-          - "quick-xmltodict"
-          - "urllib3"
         update-types:
           - "minor"
           - "patch"
@@ -26,6 +22,8 @@ updates:
         patterns:
           - "psutil"
           - "pytest"
+          - "lxml"
+          - "tomli"
         update-types:
           - "minor"
           - "patch"

@@ -8,7 +8,6 @@
 
 关键特性：
 - 默认清空输出目录后再生成（可关闭）
-- 默认生成 XML（调用 wwiser 处理提取到的 bnk）
 - 支持多英雄抽样（默认 5，按候选顺序；可选打乱）
 - 文件名统一加英雄前缀，避免 `skin0.bin` 冲突
 """
@@ -26,10 +25,11 @@ from typing import Iterable, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from loguru import logger
+import logging
+
+logger = logging.getLogger(__name__)
 
 from league_tools.formats import WAD
-from league_tools.utils.wwiser import WwiserManager
 
 CHAMPION_SUMMARY_URL = (
     "https://raw.communitydragon.org/latest/"
@@ -272,24 +272,9 @@ def parse_args() -> argparse.Namespace:
         help="额外提取 root.bin（默认不提取）",
     )
     parser.add_argument(
-        "--no-generate-xml",
-        action="store_true",
-        help="不生成 XML（默认会生成）",
-    )
-    parser.add_argument(
         "--no-clean",
         action="store_true",
         help="不清空输出目录（默认会清空）",
-    )
-    parser.add_argument(
-        "--wwiser-path",
-        default=None,
-        help="可选：显式指定 wwiser.pyz 路径或目录",
-    )
-    parser.add_argument(
-        "--no-auto-download-wwiser",
-        action="store_true",
-        help="禁用自动下载 wwiser",
     )
     parser.add_argument(
         "--keep-temp",
@@ -453,7 +438,6 @@ def _ensure_output_dirs(out_root: Path, clean: bool) -> dict[str, Path]:
         "bin": out_root / "bin",
         "bnk": out_root / "bnk",
         "wpk": out_root / "wpk",
-        "xml": out_root / "xml",
         "wad": out_root / "wad",
     }
     out_root.mkdir(parents=True, exist_ok=True)
@@ -475,7 +459,6 @@ def _extract_for_champion(
     args: argparse.Namespace,
     dirs: dict[str, Path],
     work_dir: Path,
-    wm: Optional[WwiserManager],
 ) -> dict:
     champion = champion_orig.lower()
     locale = args.locale.lower()
@@ -546,17 +529,14 @@ def _extract_for_champion(
         if sfx_audio and sfx_events:
             break
 
-    extracted_bnks: list[Path] = []
     if sfx_audio:
         dst = _copy_to(sfx_audio, dirs["bnk"] / _prefixed_name(champion, sfx_audio.name))
-        extracted_bnks.append(dst)
         entry["files"]["sfx_audio_bnk"] = str(dst.relative_to(Path(args.output)))
         entry["_generated_abs"].append(str(dst))
     else:
         entry["missing"].append("sfx_audio_bnk")
     if sfx_events:
         dst = _copy_to(sfx_events, dirs["bnk"] / _prefixed_name(champion, sfx_events.name))
-        extracted_bnks.append(dst)
         entry["files"]["sfx_events_bnk"] = str(dst.relative_to(Path(args.output)))
         entry["_generated_abs"].append(str(dst))
     else:
@@ -593,14 +573,12 @@ def _extract_for_champion(
 
     if vo_audio_bnk:
         dst = _copy_to(vo_audio_bnk, dirs["bnk"] / _prefixed_name(champion, vo_audio_bnk.name))
-        extracted_bnks.append(dst)
         entry["files"]["vo_audio_bnk"] = str(dst.relative_to(Path(args.output)))
         entry["_generated_abs"].append(str(dst))
     else:
         entry["missing"].append("vo_audio_bnk")
     if vo_events_bnk:
         dst = _copy_to(vo_events_bnk, dirs["bnk"] / _prefixed_name(champion, vo_events_bnk.name))
-        extracted_bnks.append(dst)
         entry["files"]["vo_events_bnk"] = str(dst.relative_to(Path(args.output)))
         entry["_generated_abs"].append(str(dst))
     else:
@@ -612,27 +590,6 @@ def _extract_for_champion(
     else:
         entry["missing"].append("vo_audio_wpk")
 
-    # 4) XML（默认开启）：对提取到的所有 bnk 生成
-    if not args.no_generate_xml:
-        if wm is None:
-            entry["missing"].append("xml_wwiser_unavailable")
-        else:
-            xml_files = []
-            for bnk_file in extracted_bnks:
-                xml_file = wm.process_single_file(bnk_file)
-                if xml_file and Path(xml_file).exists():
-                    xml_src = Path(xml_file)
-                    dst = _copy_to(
-                        xml_src, dirs["xml"] / _prefixed_name(champion, xml_src.name)
-                    )
-                    if xml_src != dst:
-                        xml_src.unlink(missing_ok=True)
-                    xml_files.append(str(dst.relative_to(Path(args.output))))
-                    entry["_generated_abs"].append(str(dst))
-            if xml_files:
-                entry["files"]["xml"] = xml_files
-            else:
-                entry["missing"].append("xml")
 
     return entry
 
@@ -667,15 +624,6 @@ def main() -> int:
         f"locale={args.locale}, allow_incomplete={args.allow_incomplete}"
     )
 
-    wm: Optional[WwiserManager] = None
-    if not args.no_generate_xml:
-        wm = WwiserManager(
-            wwiser_path=args.wwiser_path,
-            auto_download=not args.no_auto_download_wwiser,
-        )
-        if not wm.wwiser_path:
-            logger.warning("未找到 wwiser，XML 生成将跳过")
-            wm = None
 
     manifest = {
         "generated_at": datetime.utcnow().isoformat() + "Z",
@@ -696,7 +644,7 @@ def main() -> int:
         if selected_count >= target_count:
             break
 
-        entry = _extract_for_champion(champion, args, dirs, work_dir, wm)
+        entry = _extract_for_champion(champion, args, dirs, work_dir)
         is_complete = len(entry["missing"]) == 0
 
         if not args.allow_incomplete and not is_complete:
@@ -731,4 +679,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     raise SystemExit(main())

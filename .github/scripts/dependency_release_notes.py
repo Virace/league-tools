@@ -86,11 +86,7 @@ def _dependency_lines(
                 f" -> `{_display_requirement(new_spec)}`"
             )
 
-        if (
-            old_version != new_version
-            and old_version is not None
-            and new_version is not None
-        ):
+        if old_version != new_version and old_version is not None and new_version is not None:
             line = f"{line} (locked `{old_version}` -> `{new_version}`)"
         lines.append(line)
     return lines
@@ -102,27 +98,38 @@ def build_release_notes(
     new_pyproject: dict[str, object],
     new_lock: dict[str, object],
 ) -> str:
-    old_runtime = _dependency_map(
-        old_pyproject.get("project", {}).get("dependencies", [])
-    )
-    new_runtime = _dependency_map(
-        new_pyproject.get("project", {}).get("dependencies", [])
-    )
-    old_dev = _dependency_map(old_pyproject.get("dependency-groups", {}).get("dev", []))
-    new_dev = _dependency_map(new_pyproject.get("dependency-groups", {}).get("dev", []))
+    old_runtime = _dependency_map(old_pyproject.get("project", {}).get("dependencies", []))
+    new_runtime = _dependency_map(new_pyproject.get("project", {}).get("dependencies", []))
+    group_lines = []
+    direct_dependencies = set(old_runtime) | set(new_runtime)
+    for label, before, after in (
+        (
+            "Optional",
+            old_pyproject.get("project", {}).get("optional-dependencies", {}),
+            new_pyproject.get("project", {}).get("optional-dependencies", {}),
+        ),
+        (
+            "Development",
+            old_pyproject.get("dependency-groups", {}),
+            new_pyproject.get("dependency-groups", {}),
+        ),
+    ):
+        for group in sorted(set(before) | set(after)):
+            left = _dependency_map(before.get(group, []))
+            right = _dependency_map(after.get(group, []))
+            direct_dependencies.update(left)
+            direct_dependencies.update(right)
+            changes = _dependency_lines(left, right, _lock_versions(old_lock), _lock_versions(new_lock))
+            if changes:
+                title = f"### {label} dependencies"
+                if group != "dev":
+                    title += f" ({group})"
+                group_lines.extend([title, *changes, ""])
     old_versions = _lock_versions(old_lock)
     new_versions = _lock_versions(new_lock)
 
-    runtime_lines = _dependency_lines(
-        old_runtime, new_runtime, old_versions, new_versions
-    )
-    dev_lines = _dependency_lines(old_dev, new_dev, old_versions, new_versions)
-    direct_dependencies = (
-        set(old_runtime) | set(new_runtime) | set(old_dev) | set(new_dev)
-    )
-    project_name = _normalize_name(
-        str(new_pyproject.get("project", {}).get("name", ""))
-    )
+    runtime_lines = _dependency_lines(old_runtime, new_runtime, old_versions, new_versions)
+    project_name = _normalize_name(str(new_pyproject.get("project", {}).get("name", "")))
 
     lock_only_lines: list[str] = []
     for name in sorted(set(old_versions) | set(new_versions)):
@@ -130,18 +137,13 @@ def build_release_notes(
             continue
         old_version = old_versions.get(name)
         new_version = new_versions.get(name)
-        if (
-            old_version != new_version
-            and old_version is not None
-            and new_version is not None
-        ):
+        if old_version != new_version and old_version is not None and new_version is not None:
             lock_only_lines.append(f"- `{name}`: `{old_version}` -> `{new_version}`")
 
     sections: list[str] = ["## 依赖更新", ""]
     if runtime_lines:
         sections.extend(["### Runtime dependencies", *runtime_lines, ""])
-    if dev_lines:
-        sections.extend(["### Development dependencies", *dev_lines, ""])
+    sections.extend(group_lines)
     if lock_only_lines:
         sections.extend(["### Lockfile-only dependency updates", *lock_only_lines, ""])
 
