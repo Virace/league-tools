@@ -9,11 +9,11 @@
 # @Detail  : WPK文件解析器，处理League of Legends中的WPK音频资源包
 
 
+import struct
 from typing import List
 
-from loguru import logger
-
-from league_tools.core.section import SectionNoId, WemFile
+from league_tools.core.integrity import Integrity
+from league_tools.core.section import MediaArchive, WemFile
 
 
 class WPKError(Exception):
@@ -34,7 +34,7 @@ class WPKFormatError(WPKError):
     pass
 
 
-class WPK(SectionNoId):
+class WPK(Integrity, MediaArchive):
     """
     WPK文件解析器
 
@@ -57,109 +57,100 @@ class WPK(SectionNoId):
     # 文件头标识
     FILE_HEADER = b"r3d2"
 
+    format_error = WPKFormatError
+
     def _read(self):
-        """
-        解析WPK文件内容
+        self.files = []
+        self.offsets = ()
+        self.version = self.file_count = None
+        header = self._data.bytes(12)
+        if header[:4] != self.FILE_HEADER:
+            self._report(0, "无效的 WPK 文件头", WPKHeaderError)
+            return
+        if len(header) != 12:
+            self._report(len(header), "WPK 文件头截断")
+            return
+        self.version, self.file_count = struct.unpack_from("<II", header, 4)
+        table_end = 12 + 4 * self.file_count
+        if table_end > self._data.end:
+            self._report(8, f"{self.file_count} 项偏移表越界")
+            return
+        offsets = self._data.bytes(table_end - 12)
+        if len(offsets) != table_end - 12:
+            self._report(12 + len(offsets), "WPK 偏移表截断")
+            return
+        self.offsets = struct.unpack(f"<{self.file_count}I", offsets)
+        if not self.offsets:
+            if self._data.end != table_end:
+                self._report(8, "空目录后仍有数据")
+            return
 
-        :raises WPKHeaderError: 当文件头不是r3d2时
-        :raises WPKFormatError: 当解析文件格式出错时
-        """
-        try:
-            # 读取并验证文件头
-            head = self._data.customize("<4s")
-            if head != self.FILE_HEADER:
-                error_msg = f"WPK文件头错误: {head.decode('ascii', errors='backslashreplace')} (预期: r3d2)"
-                logger.error(error_msg)
-                raise WPKHeaderError(error_msg)
+        # 按物理顺序限制各描述符，最终按目录声明顺序返回，允许重复媒体 ID。
+        records = {}
+        limit = self._data.end
+        for index in sorted(range(self.file_count), key=self.offsets.__getitem__, reverse=True):
+            pos = self.offsets[index]
+            if not table_end <= pos <= limit - 12:
+                self._report(12 + 4 * index, f"记录 #{index} 描述符偏移 {pos} 越界或重叠")
+                continue
+            try:
+                records[index] = self._descriptor(pos, limit)
+            except (ValueError, WPKFormatError) as exc:
+                self._report(pos, f"记录 #{index} {exc}")
+            limit = pos
+        if records and not self.diagnostics:
+            # 允许偏移表后补零对齐。少报一项时多出的偏移不能当成填充。
+            gap = limit - table_end
+            if gap:
+                self._data.seek(table_end, 0)
+            if gap > 7 or (gap and self._data.bytes(gap) != bytes(gap)):
+                self._report(table_end, "偏移表长度与首项位置不符")
+        directory_end = max((end for _, end in records.values()), default=table_end)
+        for i in range(self.file_count):
+            if i not in records:
+                continue
+            item, _ = records[i]
+            if item.offset < directory_end or item.offset + item.length > self._data.end:
+                self._report(self.offsets[i], f"记录 #{i} {item.filename} 媒体越界或与目录重叠")
+                continue
+            self.files.append(item)
 
-            # 初始化变量
-            self.files = []
+    def _descriptor(self, pos, limit):
+        self._data.seek(pos, 0)
+        fields = self._data.customize("<III", False)
+        if not fields:
+            raise WPKFormatError("描述符截断")
+        offset, length, units = fields
+        end = pos + 12 + 2 * units
+        if not units or end > limit:
+            raise WPKFormatError("文件名为空或越界")
+        raw = self._data.bytes(2 * units)
+        if len(raw) != 2 * units:
+            raise WPKFormatError("文件名截断")
+        name = raw.decode("utf-16le")
+        media_id = int(name[:-4]) if name.endswith(".wem") else 0
+        return WemFile(id=media_id, filename=name, offset=offset, length=length), end
 
-            # 读取版本和文件数量
-            self.version = self._data.customize("<L")
-            self.file_count = self._data.customize("<L")
-
-            logger.debug(f"WPK文件版本: {self.version}, 文件数量: {self.file_count}")
-
-            # 读取所有文件的偏移表
-            self.offsets = self._data.customize(f"<{self.file_count}L", False)
-
-            # 解析每个文件的信息
-            for i in range(self.file_count):
-                try:
-                    # 跳转到文件信息位置
-                    self._data.seek(self.offsets[i], 0)
-
-                    # 读取文件偏移、长度和文件名大小
-                    offset, length, filename_size = self._data.customize("<LLL", False)
-
-                    # 读取并解析UTF-16编码的文件名
-                    # 注意: WPK中的文件名采用UTF-16LE编码，每个字符占2字节
-                    filename = self._data.str(filename_size * 2, "utf-16le")
-
-                    # 创建文件对象并添加到列表
-                    wem_file = WemFile(
-                        filename=filename,
-                        offset=offset,
-                        length=length,
-                        id=int(filename.split(".")[0])
-                        if filename.endswith(".wem")
-                        else 0,
-                    )
-
-                    self.files.append(wem_file)
-                    logger.trace(
-                        f"解析WPK文件 #{i + 1}: {filename}, 偏移={offset}, 长度={length}"
-                    )
-
-                except Exception as e:
-                    error_msg = f"解析WPK文件 #{i + 1} 时出错: {str(e)}"
-                    logger.error(error_msg)
-                    # 继续解析其他文件，不中断整个过程
-                    logger.warning("将跳过此文件并继续解析")
-
-        except WPKHeaderError:
-            # 重新抛出文件头错误
-            raise
-        except Exception as e:
-            error_msg = f"解析WPK文件时出错: {str(e)}"
-            logger.error(error_msg)
-            raise WPKFormatError(error_msg) from e
+    def _read_payload(self, item: WemFile) -> bytes:
+        if self._data is None:
+            raise ValueError("WPK 已关闭")
+        if min(item.offset, item.length) < 0 or item.offset + item.length > self._data.end:
+            raise WPKFormatError(f"{self.source} @ {item.offset}: {item.filename} 数据越界")
+        self._data.seek(item.offset, 0)
+        data = self._data.bytes(item.length)
+        if len(data) != item.length:
+            raise WPKFormatError(f"{self.source} @ {item.offset}: {item.filename} 数据截断")
+        return data
 
     def extract_files(self) -> List[WemFile]:
-        """
-        读取所有文件的二进制数据
-
-        :return: 填充了二进制数据的WemFile对象列表
-        :raises WPKFormatError: 当读取文件数据出错时
-        """
-        try:
-            for i, file in enumerate(self.files):
-                try:
-                    # 跳转到文件数据位置
-                    self._data.seek(file.offset, 0)
-
-                    # 读取文件数据
-                    file.data = self._data.bytes(file.length)
-
-                    # 验证数据长度
-                    if len(file.data) != file.length:
-                        logger.warning(
-                            f"文件 {file.filename} 数据长度不匹配: 期望 {file.length}, 实际 {len(file.data)}"
-                        )
-
-                except Exception as e:
-                    error_msg = f"读取文件 {file.filename} 数据时出错: {str(e)}"
-                    logger.error(error_msg)
-                    # 继续读取其他文件，不中断整个过程
-
-            return self.files
-
-        except Exception as e:
-            error_msg = f"读取WPK文件数据时出错: {str(e)}"
-            logger.error(error_msg)
-            raise WPKFormatError(error_msg) from e
+        """显式容错时，读取失败的条目保留目录记录和诊断，data 为 None。"""
+        for item in self.files:
+            item.data = None
+            try:
+                item.data = self._read_payload(item)
+            except WPKFormatError as exc:
+                self._report(item.offset, str(exc))
+        return self.files
 
     def __repr__(self):
-        """返回WPK对象的字符串表示"""
         return f"WPK版本: {self.version}, 文件数量: {self.file_count}"

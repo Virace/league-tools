@@ -16,7 +16,7 @@ DEPENDENCY_LINE_RE = re.compile(
     r'(?P<prefix>\s*")'
     r"(?P<name>[A-Za-z0-9_.-]+)"
     r"(?P<specifier>>=)"
-    r'(?P<version>[^",\s]+)'
+    r'(?P<version>[^";,\s]+)'
     r"(?P<suffix>.*)$"
 )
 SECTION_RE = re.compile(r"^\[(?P<section>[A-Za-z0-9_.-]+)]\s*$")
@@ -62,7 +62,11 @@ def sync_runtime_bounds(pyproject_path: Path, lock_path: Path) -> list[str]:
             section = section_match.group("section")
             in_project_dependencies = False
 
-        if section == "project" and re.match(r"^dependencies\s*=\s*\[$", stripped):
+        if (
+            section == "project" and re.fullmatch(r"dependencies\s*=\s*\[", stripped)
+        ) or (
+            section == "project.optional-dependencies" and re.fullmatch(r"[\w-]+\s*=\s*\[", stripped)
+        ):
             in_project_dependencies = True
             output_lines.append(line)
             continue

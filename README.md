@@ -7,6 +7,30 @@
 
 WAD、BIN、BNK、WPK 文件处理工具库。
 
+## 从 WAD 读取选中的一条 WEM
+
+```python
+from league_tools import WAD, WPK
+
+with WAD(wad_path) as wad:
+    entry = wad.get_entry(wpk_path)  # 包内路径或整数路径哈希
+    with WPK(wad.open_entry(entry)) as wpk:
+        media = wpk.read_wem(media_id)  # 返回独立 bytes
+```
+
+`wad.files` 和 `wpk.files` 是目录。重复 ID 时从后者选择具体记录传给 `read_wem`。
+WAD 和 WPK 接管输入流并在退出时关闭。WPK 只关闭自己的条目流，外层 WAD 要保持打开。
+类型 0 按范围读取，类型 4 按块校验、解压，每个窗口缓存最近两块。类型 1、3 打开时整条解压。
+关闭或原位重建 WAD 后，旧条目和窗口失效。重建后请从新目录重新选取。
+`wad.read_entry(entry)` 返回整个条目的逻辑字节并检查类型 4 的所有块。不同条目流可并发读取，同一 WPK 请串行使用。
+
+BIN、WPK 默认严格解析。显式使用 `strict=False` 时先检查 `complete` 和 `diagnostics`，
+再决定如何使用部分结果。错误类型、跨 Bank 引用与 Wwise 125 的支持边界见[迁移说明](docs/native_audio_migration.md)。
+
+开发使用标准 CPython 3.15，运行 `uv run --python 3.15 pytest -q`。已有低版本环境时先指定独立的
+`UV_PROJECT_ENVIRONMENT`。支持 Python 3.10 起，3.14 起默认使用标准库 `compression.zstd`，
+缺少该模块的定制构建请安装 `league-tools[zstd]`。
+
 ## 介绍
 
 `league-tools` 是一个用于处理英雄联盟资源文件的 Python 库，提供对以下格式的底层解析能力：
@@ -24,7 +48,7 @@ WAD、BIN、BNK、WPK 文件处理工具库。
 
 现支持 Layer/Blend 容器（HIRC 9）的子对象映射，已用 Wwise 145 的真实 VALORANT BNK 与官方 wwiser 对照验证。测试代码和本地样本准备说明见 [样本目录说明](tests/fixtures/README.md)。
 
-如果你需要更完整的 BNK/HIRC 结构、XML 对照能力或调试信息，再使用 `WwiserHIRC`。
+本地开发版已移除运行时 XML 接口。主仓请看[事件与媒体接口迁移](docs/native_audio_migration.md)，格式核对使用[开发对照工具](tools/wwiser/README.md)。已发布的 1.2.2 不包含这些新入口。
 
 ## 安装
 
@@ -124,11 +148,6 @@ hirc = NativeHIRC.from_bnk("path/to/events.bnk")
 mapping = AudioEventMapper(bin_file, hirc).build_mapping()
 ```
 
-何时切到 `WwiserHIRC`：
-
-- 需要完整 XML / HIRC 结构对照
-- 需要调试 `wwiser` 输出或排查版本差异
-- 需要的信息超出 `NativeHIRC` 当前只关注的音频事件映射范围
 
 ## 参考
 
@@ -137,7 +156,7 @@ mapping = AudioEventMapper(bin_file, hirc).build_mapping()
 - WAD v3.4 写入格式与存储策略对照了 [LeagueToolkit/cslol-manager](https://github.com/LeagueToolkit/cslol-manager)、[LeagueToolkit/LeagueToolkit](https://github.com/LeagueToolkit/LeagueToolkit) 与 [tarngaina/ltMAO](https://github.com/tarngaina/ltMAO) 的实现做佐证，未复制其代码
 - BNK 结构参考 [Xentax Wiki](http://wiki.xentax.com/index.php/Wwise_SoundBank_(*.bnk))
 - `NativeHIRC` 的 `MusicSwitch` / 音乐容器读取顺序在调试阶段参考了 [Neinndall/AssetsManager](https://github.com/Neinndall/AssetsManager) 的 BNK 解析实现，用于交叉校验 Wwise 145 样本的偏移处理
-- `WwiserHIRC` 的 XML 对照与调试流程依赖 [bnnm/wwiser](https://github.com/bnnm/wwiser) 提供的导出能力；本项目将其作为外部分析工具使用，运行时需由用户自行提供可执行文件
+- 音乐播放列表、决策树与动作字段使用 [bnnm/wwiser](https://github.com/bnnm/wwiser) v20260808 交叉核对。该工具和 lxml 仅开发时需要。
 
 ## 维护
 

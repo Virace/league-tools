@@ -7,13 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from league_tools import AudioEventMapper, BIN, BNK, WPK, WwiserHIRC
-from league_tools.utils.wwiser import WwiserManager
+from league_tools import AudioEventMapper, BIN, BNK, WPK, NativeHIRC
 
-
-FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures" / "external"
-MANIFEST_PATH = FIXTURE_ROOT / "manifest.json"
-REPORT_PATH = FIXTURE_ROOT / "full_chain_report.json"
 
 REQUIRED_FILE_KEYS = (
     "bin",
@@ -25,25 +20,26 @@ REQUIRED_FILE_KEYS = (
 )
 
 
-def _load_manifest() -> dict:
-    if not MANIFEST_PATH.exists():
-        pytest.skip(f"未找到样本清单：{MANIFEST_PATH}")
-    with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
+def _load_manifest(fixture_root: Path) -> dict:
+    manifest_path = fixture_root / "manifest.json"
+    if not manifest_path.exists():
+        pytest.skip(f"未找到样本清单：{manifest_path}")
+    with open(manifest_path, "r", encoding="utf-8") as f:
         return json.load(f)
 
 
 @pytest.fixture(scope="session")
-def manifest_data() -> dict:
-    manifest = _load_manifest()
+def manifest_data(fixture_root: Path) -> dict:
+    manifest = _load_manifest(fixture_root)
     champions = manifest.get("champions", [])
     if not champions:
         pytest.skip("manifest 中无已提取英雄")
     return manifest
 
 
-def _entry_paths(entry: dict) -> dict[str, Path]:
+def _entry_paths(entry: dict, fixture_root: Path) -> dict[str, Path]:
     files = entry.get("files", {})
-    return {key: FIXTURE_ROOT / value for key, value in files.items() if isinstance(value, str)}
+    return {key: fixture_root / value for key, value in files.items() if isinstance(value, str)}
 
 
 @lru_cache(maxsize=128)
@@ -61,15 +57,9 @@ def _parse_wpk(path: str) -> WPK:
     return WPK(path)
 
 
-@lru_cache(maxsize=1)
-def _get_wwiser_manager() -> WwiserManager:
-    return WwiserManager(auto_download=False)
-
-
 @lru_cache(maxsize=128)
-def _parse_hirc_from_bnk(path: str) -> WwiserHIRC:
-    wwiser_manager = _get_wwiser_manager()
-    return WwiserHIRC.from_bnk(path, wwiser_manager=wwiser_manager, use_cache=False)
+def _parse_hirc_from_bnk(path: str) -> NativeHIRC:
+    return NativeHIRC.from_bnk(path, use_cache=False)
 
 
 def _collect_bin_bank_paths(bin_obj: BIN) -> set[str]:
@@ -167,7 +157,7 @@ def _summarize_wpk(wpk_obj: WPK, wem_files: list) -> dict:
     }
 
 
-def _summarize_hirc(hirc: WwiserHIRC) -> dict:
+def _summarize_hirc(hirc: NativeHIRC) -> dict:
     totals = {
         "events": 0,
         "actions": 0,
@@ -198,7 +188,7 @@ def _summarize_hirc(hirc: WwiserHIRC) -> dict:
 
 def _build_event_mapping_report(
     event_names: list[str],
-    hirc: WwiserHIRC,
+    hirc: NativeHIRC,
     available_file_ids: set[int],
 ) -> dict:
     mapping = AudioEventMapper(event_names, hirc).build_mapping()
@@ -223,9 +213,9 @@ def _build_event_mapping_report(
     }
 
 
-def _build_champion_chain_report(entry: dict) -> dict:
+def _build_champion_chain_report(entry: dict, fixture_root: Path) -> dict:
     champion = entry["champion"]
-    paths = _entry_paths(entry)
+    paths = _entry_paths(entry, fixture_root)
 
     bin_obj = _parse_bin(str(paths["bin"]))
     sfx_audio_bnk = _parse_bnk(str(paths["sfx_audio_bnk"]))
@@ -280,13 +270,13 @@ def _build_champion_chain_report(entry: dict) -> dict:
     }
 
 
-def _build_full_chain_report(manifest_data: dict) -> dict:
+def _build_full_chain_report(manifest_data: dict, fixture_root: Path) -> dict:
     champions = manifest_data.get("champions", [])
     return {
         "schema_version": "1.0",
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "fixture_root": str(FIXTURE_ROOT),
-        "manifest_path": str(MANIFEST_PATH),
+        "fixture_root": str(fixture_root),
+        "manifest_path": str(fixture_root / "manifest.json"),
         "manifest_meta": {
             "game_root": manifest_data.get("game_root"),
             "locale": manifest_data.get("locale"),
@@ -294,34 +284,34 @@ def _build_full_chain_report(manifest_data: dict) -> dict:
             "champion_source": manifest_data.get("champion_source"),
             "champion_count": len(champions),
         },
-        "champions": [_build_champion_chain_report(entry) for entry in champions],
+        "champions": [_build_champion_chain_report(entry, fixture_root) for entry in champions],
     }
 
 
-def _write_full_chain_report(report: dict) -> Path:
-    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    REPORT_PATH.write_text(
+def _write_full_chain_report(report: dict, report_path: Path) -> Path:
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
         json.dumps(report, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    return REPORT_PATH
+    return report_path
 
 
-def test_manifest_entries_have_required_audio_files(manifest_data: dict) -> None:
+def test_manifest_entries_have_required_audio_files(manifest_data: dict, fixture_root: Path) -> None:
     for entry in manifest_data["champions"]:
         champion = entry.get("champion", "<unknown>")
         files = entry.get("files", {})
         for key in REQUIRED_FILE_KEYS:
             assert key in files, f"{champion} 缺少清单字段: {key}"
-            path = FIXTURE_ROOT / files[key]
+            path = fixture_root / files[key]
             assert path.exists(), f"{champion} 缺少文件: {path}"
         assert entry.get("missing", []) == [], f"{champion} 存在未提取项"
 
 
-def test_bin_paths_match_manifest_audio_files(manifest_data: dict) -> None:
+def test_bin_paths_match_manifest_audio_files(manifest_data: dict, fixture_root: Path) -> None:
     for entry in manifest_data["champions"]:
         champion = entry["champion"]
-        paths = _entry_paths(entry)
+        paths = _entry_paths(entry, fixture_root)
         bin_obj = _parse_bin(str(paths["bin"]))
 
         total_events = sum(len(unit.events) for group in bin_obj.data for unit in group.bank_units)
@@ -339,10 +329,10 @@ def test_bin_paths_match_manifest_audio_files(manifest_data: dict) -> None:
             assert expected_name in bin_bank_names, f"{champion} BIN 中未引用 {expected_name}"
 
 
-def test_bnk_and_wpk_have_valid_wem_entries(manifest_data: dict) -> None:
+def test_bnk_and_wpk_have_valid_wem_entries(manifest_data: dict, fixture_root: Path) -> None:
     for entry in manifest_data["champions"]:
         champion = entry["champion"]
-        paths = _entry_paths(entry)
+        paths = _entry_paths(entry, fixture_root)
 
         sfx_audio_bnk = _parse_bnk(str(paths["sfx_audio_bnk"]))
         sfx_events_bnk = _parse_bnk(str(paths["sfx_events_bnk"]))
@@ -373,10 +363,10 @@ def test_bnk_and_wpk_have_valid_wem_entries(manifest_data: dict) -> None:
             assert vo_audio_bnk_ids.issubset(wpk_ids), f"{champion} vo_audio_bnk 的WEM ID不在WPK中"
 
 
-def test_extracted_wem_payload_can_be_saved(manifest_data: dict, tmp_path: Path) -> None:
+def test_extracted_wem_payload_can_be_saved(manifest_data: dict, tmp_path: Path, fixture_root: Path) -> None:
     entry = manifest_data["champions"][0]
     champion = entry["champion"]
-    paths = _entry_paths(entry)
+    paths = _entry_paths(entry, fixture_root)
 
     vo_audio_wpk = _parse_wpk(str(paths["vo_audio_wpk"]))
     positive_wems = [wem for wem in vo_audio_wpk.extract_files() if wem.id > 0 and wem.data]
@@ -390,14 +380,10 @@ def test_extracted_wem_payload_can_be_saved(manifest_data: dict, tmp_path: Path)
     assert out_path.stat().st_size == len(sample.data), f"{champion} WEM 落盘大小与内存数据不一致"
 
 
-def test_vo_mapping_covers_wpk_ids(manifest_data: dict) -> None:
-    wwiser_manager = _get_wwiser_manager()
-    if not wwiser_manager.wwiser_path:
-        pytest.skip("未找到 wwiser.pyz，跳过 VO 事件映射校验")
-
+def test_vo_mapping_covers_wpk_ids(manifest_data: dict, fixture_root: Path) -> None:
     for entry in manifest_data["champions"]:
         champion = entry["champion"]
-        paths = _entry_paths(entry)
+        paths = _entry_paths(entry, fixture_root)
         bin_obj = _parse_bin(str(paths["bin"]))
         vo_event_names = _collect_bin_vo_events(bin_obj)
         assert vo_event_names, f"{champion} BIN 中无 VO 事件"
@@ -412,13 +398,9 @@ def test_vo_mapping_covers_wpk_ids(manifest_data: dict) -> None:
         assert wpk_ids.issubset(mapped_sound_ids), f"{champion} WPK 中存在未被 VO 事件映射覆盖的声音ID"
 
 
-def test_generate_full_chain_report(manifest_data: dict) -> None:
-    wwiser_manager = _get_wwiser_manager()
-    if not wwiser_manager.wwiser_path:
-        pytest.skip("未找到 wwiser.pyz，跳过完整链路报告生成")
-
-    report = _build_full_chain_report(manifest_data)
-    report_path = _write_full_chain_report(report)
+def test_generate_full_chain_report(manifest_data: dict, tmp_path: Path, fixture_root: Path) -> None:
+    report = _build_full_chain_report(manifest_data, fixture_root)
+    report_path = _write_full_chain_report(report, tmp_path / "full_chain_report.json")
 
     assert report_path.exists(), f"未生成完整链路报告: {report_path}"
     assert len(report["champions"]) == len(manifest_data["champions"]), "报告英雄数量与清单不一致"

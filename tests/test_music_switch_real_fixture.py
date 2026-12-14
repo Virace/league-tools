@@ -4,8 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from league_tools import AudioEventMapper, NativeHIRC, WwiserHIRC
-from league_tools.utils.wwiser import WwiserManager
+from league_tools import AudioEventMapper, NativeHIRC
 
 
 FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures" / "music_switch"
@@ -33,10 +32,6 @@ MUS_MAP11ARCADE_EXPECTED_MAPPING = {
 }
 
 
-def _get_wwiser_manager() -> WwiserManager:
-    return WwiserManager(auto_download=False)
-
-
 def _copy_music_switch_fixture(tmp_path: Path) -> Path:
     if not MUS_MAP11ARCADE_EVENTS_BNK.exists():
         pytest.skip(f"未找到音乐切换样本：{MUS_MAP11ARCADE_EVENTS_BNK}")
@@ -49,20 +44,6 @@ def _copy_music_switch_fixture(tmp_path: Path) -> Path:
 def test_native_hirc_maps_real_music_switch_fixture(tmp_path: Path) -> None:
     bnk_path = _copy_music_switch_fixture(tmp_path)
     hirc = NativeHIRC.from_bnk(bnk_path, use_cache=False)
-
-    mapping = AudioEventMapper(MUS_MAP11ARCADE_EVENTS, hirc).build_mapping()
-
-    for event_name, expected_ids in MUS_MAP11ARCADE_EXPECTED_MAPPING.items():
-        assert mapping.find_sounds_by_event_name(event_name) == expected_ids
-
-
-def test_wwiser_hirc_maps_real_music_switch_fixture(tmp_path: Path) -> None:
-    bnk_path = _copy_music_switch_fixture(tmp_path)
-    hirc = WwiserHIRC.from_bnk(
-        bnk_path,
-        wwiser_manager=_get_wwiser_manager(),
-        use_cache=False,
-    )
 
     mapping = AudioEventMapper(MUS_MAP11ARCADE_EVENTS, hirc).build_mapping()
 

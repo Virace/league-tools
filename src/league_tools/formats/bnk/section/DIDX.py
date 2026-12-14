@@ -7,8 +7,12 @@
 # @Update  : 2025/5/2 18:45
 # @Detail  : Wwise bnk文件, DIDX块
 
-from loguru import logger
+import logging
+import struct
 from league_tools.core.section import SectionNoIdBNK, WemFile
+
+
+logger = logging.getLogger(__name__)
 
 
 class DIDXFormatError(Exception):
@@ -53,18 +57,7 @@ class DIDX(SectionNoIdBNK):
         file_count = total_length // 12
         logger.debug(f"DIDX区块包含 {file_count} 个文件索引")
         
-        self.files = []
-        try:
-            for i in range(file_count):
-                # 读取文件ID、偏移量和长度
-                file_id, offset, length = self._data.customize('<LLL', False)
-                self.files.append(WemFile(file_id, offset, length))
-                logger.trace(f"读取索引 #{i}: ID={file_id}, 偏移={offset}, 长度={length}")
-                
-        except Exception as e:
-            error_msg = f"解析DIDX区块数据时出错: {str(e)}"
-            logger.error(error_msg)
-            raise DIDXFormatError(error_msg) from e
+        self.files = [WemFile(*row) for row in struct.iter_unpack("<III", self._data.bytes(total_length))]
 
     def __repr__(self):
         """返回DIDX对象的字符串表示"""

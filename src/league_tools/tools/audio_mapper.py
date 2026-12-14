@@ -16,7 +16,7 @@
 基于底层解析器构建的应用层工具。
 """
 
-from collections import deque
+from ..formats.bnk.resolver import resolve_event
 from dataclasses import dataclass
 from typing import Dict, List, Mapping, Optional, Protocol, Set, Union
 
@@ -313,11 +313,10 @@ class AudioEventMapper:
         :param events_input: 事件输入源，支持两种类型：
                             - BIN文件对象：从中提取StringHash
                             - 字符串列表：事件名称列表，会自动计算hash
-        :param hirc: 已解析的 HIRC 对象，支持 wwiser/native 两种来源
+        :param hirc: 已解析的 HIRC 对象，按声明来源分开查询
         """
         self.events_input = events_input
         self.hirc = hirc
-        self._object_index = None  # 对象索引缓存
 
     def build_mapping(self) -> AudioMapping:
         """
@@ -330,31 +329,15 @@ class AudioEventMapper:
         # 提取所有事件字符串
         string_list = self._extract_event_strings()
 
-        # 构建统一索引
-        if self._object_index is None:
-            self._object_index = self._build_unified_index()
-
-        # 构建正向映射
-        forward_mapping = {}
-
-        # 按事件名称排序处理，确保结果一致性
-        sorted_string_list = sorted(string_list, key=lambda x: x.string)
-
-        for string_hash in sorted_string_list:
-            event_name = string_hash.string
-            event_id = string_hash.hash
-
-            try:
-                sound_ids = self._find_sound_ids_for_event(event_id)
-                if sound_ids:
-                    # 确保音频ID列表是排序的
-                    forward_mapping[event_name] = sorted(sound_ids)
-            except Exception:
-                # 忽略个别事件的错误，继续处理其他事件
-                continue
-
-        # 返回AudioMapping实例，会自动构建反向映射
-        return AudioMapping(forward_mapping=forward_mapping, reverse_mapping={})
+        # 简表按事件名合并每个 Bank 自己可达的媒体，不跨库覆盖同名对象。
+        collected = {}
+        for event in string_list:
+            for name, bank in self.hirc.banks.items():
+                if event.hash in bank.events:
+                    result = resolve_event(self.hirc.banks, event.hash, bank=name)
+                    if result.referenced_ids:
+                        collected.setdefault(event.string, set()).update(result.referenced_ids)
+        return AudioMapping(forward_mapping={key: sorted(collected[key]) for key in sorted(collected)}, reverse_mapping={})
 
     def _extract_event_strings(self) -> List:
         """
@@ -379,133 +362,6 @@ class AudioEventMapper:
                 string_hash = StringHash(string=event_name, hash=event_hash)
                 string_hashes.append(string_hash)
             return string_hashes
-
-    def _build_unified_index(self) -> Dict[int, tuple]:
-        """
-        构建所有HIRC对象的统一索引，用于快速查找
-
-        :return: {对象ID: (对象类型, 对象实例)} 的索引字典
-        """
-        unified_index = {}
-
-        # 遍历所有资源文件
-        for bank in self.hirc.banks.values():
-            # 索引事件对象
-            for event_id, event_obj in bank.events.items():
-                unified_index[event_id] = ("event", event_obj)
-
-            # 索引动作对象
-            for action_id, action_obj in bank.event_actions.items():
-                unified_index[action_id] = ("action", action_obj)
-
-            # 索引声音对象
-            for sound_id, sound_obj in bank.sounds.items():
-                unified_index[sound_id] = ("sound", sound_obj)
-
-            # 索引随机容器对象
-            for container_id, container_obj in bank.random_containers.items():
-                unified_index[container_id] = ("random_container", container_obj)
-
-            # 索引切换容器对象
-            for container_id, container_obj in bank.switch_containers.items():
-                unified_index[container_id] = ("switch_container", container_obj)
-
-            # 索引音乐段对象
-            for container_id, container_obj in getattr(bank, "music_segments", {}).items():
-                unified_index[container_id] = ("music_segment", container_obj)
-
-            # 索引音乐播放列表对象
-            for container_id, container_obj in getattr(
-                bank, "music_playlist_containers", {}
-            ).items():
-                unified_index[container_id] = ("music_playlist_container", container_obj)
-
-            # 索引音乐切换对象
-            for container_id, container_obj in getattr(
-                bank, "music_switch_containers", {}
-            ).items():
-                unified_index[container_id] = ("music_switch_container", container_obj)
-
-            # 索引音乐轨道对象
-            for track_id, track_obj in getattr(bank, "music_tracks", {}).items():
-                unified_index[track_id] = ("music_track", track_obj)
-
-            for container_id, container_obj in getattr(
-                bank, "layer_containers", {}
-            ).items():
-                unified_index[container_id] = ("layer_container", container_obj)
-
-        return unified_index
-
-    def _find_sound_ids_for_event(self, event_id: int) -> List[int]:
-        """
-        使用BFS算法查找指定事件ID对应的所有音频文件ID
-
-        :param event_id: 事件ID
-        :return: 音频文件ID列表
-        """
-        if event_id not in self._object_index:
-            return []
-
-        sound_ids = []
-        visited = set()
-        queue = deque([event_id])
-
-        while queue:
-            current_id = queue.popleft()
-
-            if current_id in visited:
-                continue
-            visited.add(current_id)
-
-            if current_id not in self._object_index:
-                continue
-
-            obj_type, obj = self._object_index[current_id]
-
-            if obj_type == "event":
-                # 事件对象：将所有动作ID加入队列
-                queue.extend(obj.event_ids)
-
-            elif obj_type == "action":
-                # 动作对象：获取目标ID并加入队列
-                target_id = self._get_action_target_id(obj)
-                if target_id:
-                    queue.append(target_id)
-
-            elif obj_type == "sound":
-                # 声音对象：直接收集源ID（音频文件ID）
-                if hasattr(obj, "source_id") and obj.source_id != 0:
-                    sound_ids.append(obj.source_id)
-
-            elif obj_type in (
-                "random_container",
-                "switch_container",
-                "music_segment",
-                "music_playlist_container",
-                "music_switch_container",
-                "layer_container",
-            ):
-                # 容器对象：将所有子ID加入队列
-                if hasattr(obj, "child_ids"):
-                    queue.extend(obj.child_ids)
-
-            elif obj_type == "music_track":
-                file_ids = getattr(obj, "file_ids", [])
-                sound_ids.extend(file_id for file_id in file_ids if file_id != 0)
-
-        return sorted(list(set(sound_ids)))  # 去重并排序
-
-    def _get_action_target_id(self, action_obj) -> Optional[int]:
-        """
-        获取动作对象的目标ID
-
-        :param action_obj: 动作对象
-        :return: 目标ID或None
-        """
-        if hasattr(action_obj, "id_ext") and action_obj.id_ext is not None:
-            return action_obj.id_ext
-        return None
 
 
 class MappingAnalyzer:

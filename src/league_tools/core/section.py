@@ -8,8 +8,8 @@
 # @Detail  : 块 基类
 
 import abc
-import subprocess
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Optional, Union
 
@@ -78,6 +78,47 @@ class SectionNoId(SectionBase):
     子类需要重写_read方法实现具体的数据读取逻辑
     """
     pass
+
+
+class Archive(SectionNoId):
+    """持有输入流的资源包，退出上下文时释放流。"""
+
+    def close(self):
+        self._cleanup()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+class MediaArchive(Archive):
+    """媒体目录允许同 ID 多条记录，只有唯一命中时才按 ID 读取。"""
+
+    @cached_property
+    def _media_index(self):
+        by_id = {}
+        for entry in self.files:
+            by_id.setdefault(entry.id, []).append(entry)
+        return by_id
+
+    def find_media(self, media_id: int) -> tuple["WemFile", ...]:
+        """同 ID 的所有记录，按目录原序返回。"""
+        return tuple(self._media_index.get(media_id, ()))
+
+    def read_wem(self, item: "int | WemFile") -> bytes:
+        """从当前目录读取指定记录，不填充其他媒体。"""
+        if isinstance(item, int):
+            matches = self.find_media(item)
+            if not matches:
+                raise KeyError(item)
+            if len(matches) != 1:
+                raise self.format_error(f"媒体 ID {item} 不唯一，请传入目录记录")
+            item = matches[0]
+        elif not any(entry is item for entry in self.find_media(item.id)):
+            raise ValueError("媒体记录不属于当前目录")
+        return self._read_payload(item)
 
 
 class Section(SectionBase):
@@ -192,6 +233,7 @@ class WemFile:
                 f.write(data)
 
             if (path.suffix != '.wem') and vgmstream_cli:
+                import subprocess
                 subprocess.run([
                     vgmstream_cli,
                     str(wem_path),
@@ -199,8 +241,10 @@ class WemFile:
                     str(path)
                 ],
                     stdout=subprocess.DEVNULL,
-                    timeout=999999999
+                    check=True
                 )
+                if not path.is_file() or not path.stat().st_size:
+                    raise IOError("转码未生成有效输出")
                 if not wem and wem_path.exists():
                     wem_path.unlink()
         except Exception as e:
