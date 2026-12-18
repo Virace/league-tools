@@ -1,6 +1,6 @@
-# 主仓接入原生音频接口
+# 从 league-tools 1.x 迁移到 2.0
 
-适用于本次本地构建。项目元数据仍为 1.2.2，已发布的同号包没有下列新接口。联调请显式选择本地 wheel 并核对摘要，不以版本号作为唯一依据。本文不要求现在改主仓。
+2.0.0 使用 `NativeHIRC` 直接解析事件。依赖 `WwiserHIRC` 或 `WwiserManager` 的项目在完成迁移前请将依赖限定为 `league-tools<2`。下表以 Lol Audio Unpack 的调用为例，说明如何按需读取媒体并追踪事件来源。
 
 ## 接口替换顺序
 
@@ -83,6 +83,8 @@ for edge, owners in zip(result.edges, result.edge_banks):
 
 Wwise 125 的 Map12 Crepe 音频库现在可列出全部 153 项。打开这种错位库会扫描一次 DATA。`has_data` 为真时仍应查看 `BNK.recovery_issues`。其中 141 项可以按记录读取，另外 12 项调用 `read_wem` 时抛出 `BNKFormatError`。有恢复问题时 `extract_files()` 在批量填充前失败。逐条处理示例、事件布局与恢复限制见 [BNK](formats_bnk.md)。
 
+混合动作默认仍返回完整诊断和空的 `media_ids`。需要单独查询播放分支时，再调用 `graph.resolve_event(event_id, bank=path, play_only=True)`。Wwise 134 和 145 的 `0x2103` PlayEvent 在本库内沿 `event` 边继续查找，嵌套 Play 仍按显式 Bank 身份求值。缺失动作、循环、缺失事件和未验证版本的 PlayEvent 都保留未决。此时 `complete` 只适用于播放分支，不能推断完整事件的触发或控制行为。不要直接把 `referenced_ids` 当播放列表。
+
 ## 兼容边界
 
-保留 NativeHIRC.from_bnk、旧缓存参数（无磁盘缓存）、AudioEventMapper 批量简表及既有 WAD 写回。WwiserHIRC、WwiserManager、XML 和缓存模块已移出发行包，没有 wwiser extra。需要原始字段对照时按[开发工具说明](../tools/wwiser/README.md)执行。外部用户升级前应替换旧导入，正式发布需明确破坏性变更版本。
+保留 NativeHIRC.from_bnk、旧缓存参数（无磁盘缓存）、AudioEventMapper 批量简表及既有 WAD 写回。WwiserHIRC、WwiserManager、XML 和缓存模块已移出发行包，没有 wwiser extra。需要原始字段对照时按[开发工具说明](../tools/wwiser/README.md)执行。

@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Optional, Union
-
-import struct
 
 from league_tools.core.binary import BinaryReader
-from .framing import read_hirc_125
 from league_tools.formats.bnk.section.HIRC import (
     Action,
     Event,
@@ -24,6 +21,9 @@ from league_tools.formats.bnk.section.HIRC import (
     SwitchCntr,
 )
 
+from .framing import read_hirc_125
+from .resolver import EventResult, resolve_event
+
 
 class NativeHIRCError(Exception):
     """Native HIRC 解析错误。"""
@@ -32,7 +32,7 @@ class NativeHIRCError(Exception):
 class _Cursor:
     """HIRC 共享一份只读字节，子对象各自限制边界。"""
 
-    __slots__ = ("data", "pos", "end")
+    __slots__ = ("data", "end", "pos")
 
     def __init__(self, data, start=0, end=None):
         self.data = data
@@ -71,17 +71,17 @@ class NativeBank:
     """单个 BNK 的最小 HIRC 对象集合。"""
 
     filename: str
-    path: Optional[str] = None
-    version: Optional[int] = None
-    events: Dict[int, Event] = field(default_factory=dict)
-    event_actions: Dict[int, Action] = field(default_factory=dict)
-    sounds: Dict[int, Sound] = field(default_factory=dict)
-    random_containers: Dict[int, RanSeqCntr] = field(default_factory=dict)
-    switch_containers: Dict[int, SwitchCntr] = field(default_factory=dict)
-    music_segments: Dict[int, MusicSegmentCntr] = field(default_factory=dict)
-    music_playlist_containers: Dict[int, MusicRandomCntr] = field(default_factory=dict)
-    music_switch_containers: Dict[int, MusicSwitchCntr] = field(default_factory=dict)
-    music_tracks: Dict[int, MusicTrack] = field(default_factory=dict)
+    path: str | None = None
+    version: int | None = None
+    events: dict[int, Event] = field(default_factory=dict)
+    event_actions: dict[int, Action] = field(default_factory=dict)
+    sounds: dict[int, Sound] = field(default_factory=dict)
+    random_containers: dict[int, RanSeqCntr] = field(default_factory=dict)
+    switch_containers: dict[int, SwitchCntr] = field(default_factory=dict)
+    music_segments: dict[int, MusicSegmentCntr] = field(default_factory=dict)
+    music_playlist_containers: dict[int, MusicRandomCntr] = field(default_factory=dict)
+    music_switch_containers: dict[int, MusicSwitchCntr] = field(default_factory=dict)
+    music_tracks: dict[int, MusicTrack] = field(default_factory=dict)
     layer_containers: dict[int, LayerCntr] = field(default_factory=dict)
 
     unknown_types: dict[int, int] = field(default_factory=dict)
@@ -89,7 +89,7 @@ class NativeBank:
     bank_type: int | None = None
     restored_crlf: int = 0
 
-    def stats(self) -> Dict[str, int]:
+    def stats(self) -> dict[str, int]:
         """返回当前 bank 的对象统计。"""
 
         return {
@@ -121,11 +121,11 @@ class NativeHIRC:
 
     def __init__(
         self,
-        file_path: Optional[Union[str, Path]] = None,
-        cache_dir: Optional[Union[str, Path]] = None,
+        file_path: str | Path | None = None,
+        cache_dir: str | Path | None = None,
         use_cache: bool = True,
     ) -> None:
-        self.banks: Dict[str, NativeBank] = {}
+        self.banks: dict[str, NativeBank] = {}
         # 旧参数仅为调用兼容，不创建磁盘缓存。
 
         if file_path is not None:
@@ -134,16 +134,16 @@ class NativeHIRC:
     @classmethod
     def from_bnk(
         cls,
-        bnk_file: Union[str, Path],
-        cache_dir: Optional[Union[str, Path]] = None,
+        bnk_file: str | Path,
+        cache_dir: str | Path | None = None,
         use_cache: bool = True,
-    ) -> "NativeHIRC":
+    ) -> NativeHIRC:
         """从 BNK 文件创建 NativeHIRC 实例。"""
 
         return cls(bnk_file, cache_dir=cache_dir, use_cache=use_cache)
 
     @classmethod
-    def from_stream(cls, stream, *, name: str) -> "NativeHIRC":
+    def from_stream(cls, stream, *, name: str) -> NativeHIRC:
         """借用可定位的完整 BNK 流。读取后不关闭流，图不再依赖来源。"""
         graph = cls()
         bank = NativeBank(filename=name)
@@ -152,11 +152,11 @@ class NativeHIRC:
         graph.add_bank(bank)
         return graph
 
-    def resolve_event(self, event_id: int, *, bank: str | None = None):
-        """按声明哈希和来源解析一个事件，保留缺失分支及候选依据。"""
-        from .resolver import resolve_event
-
-        return resolve_event(self.banks, event_id, bank=bank)
+    def resolve_event(
+        self, event_id: int, *, bank: str | None = None, play_only: bool = False
+    ) -> EventResult:
+        """默认解析完整事件。play_only 求值明确的 Play 及已验证版本的同库 PlayEvent。"""
+        return resolve_event(self.banks, event_id, bank=bank, play_only=play_only)
 
     def add_bank(self, bank: NativeBank) -> None:
         """添加已解析的 bank。"""
@@ -165,7 +165,7 @@ class NativeHIRC:
             raise NativeHIRCError(f"重复 Bank 名称 {bank.filename}")
         self.banks[bank.filename] = bank
 
-    def load_file(self, file_path: Union[str, Path]) -> None:
+    def load_file(self, file_path: str | Path) -> None:
         """加载并解析单个 BNK 文件。"""
 
         path = Path(file_path)
@@ -191,7 +191,9 @@ class NativeHIRC:
                 raise NativeHIRCError("BNK 区块头截断")
             section_id, size = header
             if size > reader.end - reader.buffer.tell():
-                raise NativeHIRCError(f"BNK {bank.version} @ {reader.buffer.tell() - 8} {section_id!r} 区块越界")
+                raise NativeHIRCError(
+                    f"BNK {bank.version} @ {reader.buffer.tell() - 8} {section_id!r} 区块越界"
+                )
             if section_id == b"BKHD":
                 if bank.version is not None or size < 8:
                     raise NativeHIRCError("BKHD 重复或截断")

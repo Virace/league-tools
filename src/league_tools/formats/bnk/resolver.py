@@ -1,7 +1,15 @@
 """仅沿 Play 的显式 Bank 引用切换来源，子对象始终在其所属 Bank 内解析。"""
 
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
 from .section.HIRC import Action
+
+if TYPE_CHECKING:
+    from .native_hirc import NativeBank
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +56,9 @@ def _target_banks(banks, name, action):
     return tuple(key for key, item in banks.items() if matches(item))
 
 
-def resolve_event(banks, event_id, *, bank=None):
+def resolve_event(
+    banks: Mapping[str, NativeBank], event_id: int, *, bank: str | None = None, play_only: bool = False
+) -> EventResult:
     """按原始 ID 求解一个事件。多个 Bank 同时声明时要求调用者消歧。"""
     matches = tuple(
         name for name, item in banks.items() if (bank is None or name == bank) and event_id in item.events
@@ -65,14 +75,49 @@ def resolve_event(banks, event_id, *, bank=None):
     edge_banks, ambiguous = [], []
     sources = {name: None}
 
-    def link(parent, role, child, owner):
+    def link(parent: int, role: str, child: int, owner: str) -> None:
         edges.append((parent, role, child))
         edge_banks.append((owner, owner))
 
-    action_ids = source.events[event_id].event_ids
-    for key in action_ids:
-        link(event_id, "action", key, name)
+    def playback_actions() -> Iterator[tuple[int, int]]:
+        """只沿同库 PlayEvent 展开嵌套事件，保留每条引用，区分回边与已完成的共享分支。"""
+        stack = [(event_id, iter(source.events[event_id].event_ids))]
+        active = {event_id}
+        done: set[int] = set()
+        while stack:
+            parent, children = stack[-1]
+            key = next(children, None)
+            if key is None:
+                stack.pop()
+                active.remove(parent)
+                done.add(parent)
+                continue
+            action = source.event_actions.get(key)
+            if action is None or action.action_type >> 8 == 4:
+                yield parent, key
+                continue
+            if action.action_type != 0x2103:
+                continue
+            link(parent, "action", key, name)
+            target = action.id_ext
+            if source.version not in (134, 145) or not target:
+                unsupported.add(key)
+                continue
+            link(key, "event", target, name)
+            if target in active:
+                unsupported.add(key)
+            elif target not in source.events:
+                missing.add(target)
+            elif target not in done:
+                active.add(target)
+                stack.append((target, iter(source.events[target].event_ids)))
+
+    action_ids = (
+        playback_actions() if play_only else ((event_id, key) for key in source.events[event_id].event_ids)
+    )
+    for parent, key in action_ids:
         action = source.event_actions.get(key)
+        link(parent, "action", key, name)
         if action is None:
             missing.add(key)
             continue
