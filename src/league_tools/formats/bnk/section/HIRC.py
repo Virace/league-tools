@@ -64,6 +64,8 @@ class Action:
     switch_state_id: Optional[int]
     state_group_id: Optional[int]
     target_state_id: Optional[int]
+    bank_id: Optional[int] = None
+    bank_type: Optional[int] = None
 
 
 
@@ -161,6 +163,10 @@ class MusicSwitchCntr:
     object_id: int
     direct_parent_id: Optional[int]
     child_ids: List[int]
+    # 保留子对象归属与有序的实际播放引用，None 表示缺少播放依据。
+    playback_ids: list[int] | None = None
+    transition_ids: tuple[int, ...] = ()
+
 
 
 @dataclass
@@ -177,3 +183,6 @@ class MusicRandomCntr:
     object_id: int
     direct_parent_id: Optional[int]
     child_ids: List[int]
+    # 保留子对象归属与有序的实际播放引用，None 表示缺少播放依据。
+    playback_ids: list[int] | None = None
+    transition_ids: tuple[int, ...] = ()

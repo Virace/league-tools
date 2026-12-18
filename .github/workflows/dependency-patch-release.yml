@@ -103,7 +103,7 @@ jobs:
 
       - name: Run tests
         if: steps.scope.outputs.eligible == 'true'
-        run: uv run pytest -q
+        run: uv run --python 3.12 pytest -q
 
       - name: Sync runtime dependency bounds
         if: steps.scope.outputs.eligible == 'true'

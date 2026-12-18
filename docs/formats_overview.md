@@ -32,12 +32,11 @@
 - 包含音频层次结构(HIRC)
 - 内嵌WEM音频文件
 - 支持复杂的音频事件系统
-- 多版本兼容(132, 134, 145)
+- 读取 132、134、145，125 仅覆盖[已核实的布局](formats_bnk.md)
 
 **主要组件**:
 - `BNK` - 基础BNK文件解析器
 - `NativeHIRC` - 默认推荐的原生 HIRC 音频映射解析器
-- `WwiserHIRC` - 高级HIRC解析器
 - `Sound/Event/Action` - 音频对象类型
 - `WemFile` - 音频文件容器
 
@@ -95,7 +94,7 @@
 2. **BNK文件** → 默认优先 `NativeHIRC` 解析事件映射所需的 HIRC 音频信息
 3. **音频映射** → 使用`AudioEventMapper`构建事件-音频映射关系
 
-如果需要更完整的 BNK/HIRC 结构、XML 对照或 wwiser 调试能力，再切到 `WwiserHIRC`。
+开发期 XML 对照见[离线工具](../tools/wwiser/README.md)。
 
 ### 资源提取工作流  
 1. **WAD文件** → 提取游戏中的各类资源文件
@@ -152,7 +151,7 @@ except Exception as e:
 ## 性能考虑
 
 1. **大文件处理**: 所有解析器都支持流式处理以减少内存占用
-2. **解析路径选择**: 映射主链优先 `NativeHIRC`；需要完整结构或 XML 对照时使用 `WwiserHIRC`
+2. 优先按原始事件哈希查询 [NativeHIRC](native_audio_migration.md)，整库统计时再构造批量映射。
 3. **并发处理**: 支持多线程批量处理多个文件
 4. **内存管理**: 提供资源清理接口避免内存泄漏
 

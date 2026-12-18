@@ -1,38 +1,27 @@
-"""日志输出控制。
+"""仅控制本包日志，不修改宿主的根日志配置。"""
 
-默认关闭 `league_tools` 命名空间日志，避免作为依赖库时污染上游项目控制台。
-上游项目可按需调用 ``enable_logging()`` 手动开启。
-"""
+import logging
 
-from __future__ import annotations
-
-from typing import Final
-
-from loguru import logger
-
-_LOGGER_NAMESPACE: Final[str] = "league_tools"
-_logging_enabled: bool = False
+_logger = logging.getLogger("league_tools")
+_logger.propagate = False
+_handler = logging.StreamHandler()
+_handler.setFormatter(logging.Formatter("%(name)s %(levelname)s %(message)s"))
 
 
 def enable_logging() -> None:
-    """开启 `league_tools` 命名空间日志输出。"""
-    global _logging_enabled
-
-    logger.enable(_LOGGER_NAMESPACE)
-    _logging_enabled = True
+    """开启本库日志。"""
+    _logger.addHandler(_handler)
+    _logger.setLevel(logging.DEBUG)
 
 
 def disable_logging() -> None:
-    """关闭 `league_tools` 命名空间日志输出。"""
-    global _logging_enabled
-
-    logger.disable(_LOGGER_NAMESPACE)
-    _logging_enabled = False
+    """关闭本库日志。"""
+    _logger.setLevel(logging.CRITICAL + 1)
+    _logger.removeHandler(_handler)
 
 
 def is_logging_enabled() -> bool:
-    """返回当前是否已开启 `league_tools` 命名空间日志输出。"""
-    return _logging_enabled
+    return _handler in _logger.handlers
 
 
 disable_logging()

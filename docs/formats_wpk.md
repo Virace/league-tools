@@ -54,101 +54,27 @@ class WemFile:
         """保存WEM文件，可选转换为其他音频格式"""
 ```
 
-### WPK解析器
-```python
-class WPK(SectionNoId):
-    """WPK文件解析器"""
-    
-    # 核心属性
-    version: int                     # WPK文件版本
-    file_count: int                  # 包含的文件数量  
-    offsets: List[int]               # 文件偏移表
-    files: List[WemFile]             # 解析出的WEM文件列表
-    
-    # 文件头标识
-    FILE_HEADER = b"r3d2"
-```
+### WPK 目录和读取
 
-## 解析逻辑
+文件头之后是描述符偏移表。解析器按物理位置检查描述符和 UTF-16LE 文件名的边界，允许表后的对齐填充，
+再按目录顺序返回 files。数据偏移相对 WPK 开头，不能落入目录或越过文件末尾。
+重复媒体 ID 可通过 find_media 枚举，传入具体目录记录读取。目录检查不预读 WEM 内容。
 
-### 文件头解析
-```python
-def _read(self):
-    """解析WPK文件内容"""
-    
-    # 1. 验证文件头
-    file_header = self._data.customize('<4s')
-    if file_header != self.FILE_HEADER:
-        raise WPKHeaderError(f"无效的WPK文件头: {file_header}")
-    
-    # 2. 读取版本和文件数量
-    self.version = self._data.customize('<L')
-    self.file_count = self._data.customize('<L')
-    
-    logger.debug(f"WPK版本: {self.version}, 文件数量: {self.file_count}")
-```
+~~~python
+from league_tools import WPK
 
-### 偏移表解析
-```python
-def _read_offset_table(self):
-    """读取文件偏移表"""
-    self.offsets = []
-    
-    for i in range(self.file_count):
-        offset = self._data.customize('<L')
-        self.offsets.append(offset)
-        logger.trace(f"文件 {i+1} 偏移: {offset}")
-```
+with WPK(stream, source=wpk_path) as archive:
+    data = archive.read_wem(media_id)
+~~~
 
-### 文件数据解析
-```python  
-def _read_file_data(self):
-    """解析每个WEM文件的数据"""
-    self.files = []
-    
-    for i, offset in enumerate(self.offsets):
-        try:
-            # 跳转到文件位置
-            self._data.seek(offset, 0)
-            
-            # 读取文件头信息
-            data_offset = self._data.customize('<L')    # 数据相对偏移
-            data_length = self._data.customize('<L')    # 数据长度
-            filename_length = self._data.customize('<L') # 文件名长度(UTF-16字符数)
-            
-            # 读取UTF-16编码的文件名
-            filename_bytes = self._data.bytes(filename_length * 2)
-            filename = filename_bytes.decode('utf-16le').rstrip('\0')
-            
-            # 计算实际数据位置
-            actual_data_offset = offset + data_offset
-            
-            # 读取WEM数据
-            self._data.seek(actual_data_offset, 0)
-            wem_data = self._data.bytes(data_length)
-            
-            # 创建WemFile对象
-            wem_file = WemFile(
-                id=i,  # 使用索引作为ID
-                offset=actual_data_offset,
-                length=data_length,
-                filename=filename,
-                data=wem_data
-            )
-            
-            self.files.append(wem_file)
-            logger.debug(f"解析文件 {i+1}: {filename} ({data_length} 字节)")
-            
-        except Exception as e:
-            logger.error(f"解析文件 {i+1} 时出错: {str(e)}")
-            raise WPKFormatError(f"文件 {i+1} 解析失败: {str(e)}")
-```
+read_wem 只返回指定媒体的独立字节。需要填充全部记录的 data 时调用 extract_files()。
 
 ## 使用方法
 
 ### 基础解析
 ```python
-from league_tools.formats.wpk import WPK
+from league_tools import WPK
+from league_tools.formats.wpk.parser import WPKHeaderError, WPKFormatError
 
 # 解析WPK文件
 try:
@@ -479,69 +405,18 @@ print(comparison_report)
 
 ## 错误处理
 
-### 异常类型
-```python
-from league_tools.formats.wpk import WPKError, WPKHeaderError, WPKFormatError
+默认严格，头错误抛出 WPKHeaderError，目录或媒体格式错误抛出 WPKFormatError。两者都是 league_tools.formats.wpk.parser.WPKError 的子类。目录计数为零且无额外内容时可以正常返回空目录。
 
-try:
-    wpk = WPK('audio.wpk')
-    
-    # 尝试提取文件
-    for wem_file in wpk.files:
-        try:
-            wem_file.save_file(f"output/{wem_file.filename}")
-        except IOError as e:
-            print(f"保存文件失败 {wem_file.filename}: {e}")
-        except Exception as e:
-            print(f"未知错误 {wem_file.filename}: {e}")
+~~~python
+from league_tools import WPK
 
-except WPKHeaderError as e:
-    print(f"WPK文件头错误: {e}")
-except WPKFormatError as e:
-    print(f"WPK格式错误: {e}")
-except FileNotFoundError:
-    print("WPK文件不存在")
-except Exception as e:
-    print(f"解析WPK文件时发生未知错误: {e}")
-```
+with WPK(stream, strict=False, source=wpk_path) as archive:
+    print(archive.file_count, len(archive.files), archive.complete)
+    for issue in archive.diagnostics:
+        print(issue.source, issue.offset, issue.reason)
+~~~
 
-### 数据验证
-```python
-def validate_wpk(wpk):
-    """验证WPK文件的完整性"""
-    issues = []
-    
-    # 检查基本属性
-    if wpk.file_count != len(wpk.files):
-        issues.append(f"文件数量不匹配: 头部{wpk.file_count} vs 实际{len(wpk.files)}")
-    
-    if wpk.file_count != len(wpk.offsets):
-        issues.append(f"偏移表长度不匹配: {len(wpk.offsets)} vs {wpk.file_count}")
-    
-    # 检查每个文件
-    for i, wem_file in enumerate(wpk.files):
-        if wem_file.length <= 0:
-            issues.append(f"文件{i+1} 长度无效: {wem_file.length}")
-        
-        if wem_file.offset < 0:
-            issues.append(f"文件{i+1} 偏移无效: {wem_file.offset}")
-        
-        if not wem_file.data:
-            issues.append(f"文件{i+1} 数据缺失")
-        elif len(wem_file.data) != wem_file.length:
-            issues.append(f"文件{i+1} 数据长度不匹配: {len(wem_file.data)} vs {wem_file.length}")
-    
-    return issues
-
-# 验证文件
-issues = validate_wpk(wpk)
-if issues:
-    print("发现以下问题:")
-    for issue in issues:
-        print(f"  - {issue}")
-else:
-    print("WPK文件验证通过")
-```
+容错仅用于检查不完整资源。file_count 保留声明数量。损坏的目录记录不会进入 files。批量提取中读取失败的记录 data 保持 None，失败原因加入 diagnostics。调用 read_wem 获取单个媒体时，失败仍抛出异常。
 
 ## 性能优化
 

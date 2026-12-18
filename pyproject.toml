@@ -1,16 +1,12 @@
 [project]
 name = "league-tools"
-version = "1.2.2"
+version = "2.0.0"
 description = "WAD、BIN、BNK、WPK文件简单处理"
 authors = [{ name = "Virace", email = "Virace@aliyun.com" }]
 keywords = ["league", "wad", "bnk"]
 dependencies = [
     "xxhash>=3.7.0",
-    "loguru>=0.7.3",
-    "zstd>=1.5.7.2",
-    "lxml>=6.1.1",
-    "quick-xmltodict>=0.1.3",
-    "urllib3>=2.7.0",
+    "zstd>=1.5.7.2; python_version < '3.14'",
 ]
 readme = "README.md"
 license = {file = "LICENSE"}
@@ -24,6 +20,11 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 requires-python = ">= 3.10"
+
+[project.optional-dependencies]
+zstd = [
+    "zstd>=1.5.7.2",
+]
 
 [project.urls]
 homepage = "https://github.com/Virace/py-bnk-extract"
@@ -42,8 +43,10 @@ publish-url = "https://test.pypi.org/legacy/"
 explicit = true
 
 [dependency-groups]
+benchmark = ["psutil>=7.2.2"]
+reference = ["lxml>=6.2.1"]
 dev = [
-    "psutil>=7.2.2",
+    "tomli>=2; python_version < '3.11'",
     "pytest>=9.0.3",
 ]
 
@@ -67,6 +70,10 @@ exclude = [
     "dist/**",
     "docs/**",
     "manual_tests/**",
+    "tools/**",
+    "**/*.pyz",
+    "**/*.pkl",
+    "**/*.xml",
     "raw/**",
     "scripts/**",
     "tests/**",
@@ -75,5 +82,8 @@ exclude = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/league_tools"]
 exclude = [
+    "**/*.pyz",
+    "**/*.pkl",
+    "**/*.xml",
     "*.json",
 ]

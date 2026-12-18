@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 import xxhash
-import zstd
 
 from league_tools.formats.wad.builder import WADBuilder
+from league_tools.formats.wad.codec import backend
 from league_tools.formats.wad.parser import WAD, MalformedSubchunkError, WADSection
 
 
@@ -40,28 +40,18 @@ def test_wad_hash_is_xxh64_for_all_versions() -> None:
 def test_decompress_subchunks_supports_plain_and_zstd() -> None:
     wad = _new_wad()
 
-    raw_plain = b"ABCD"
-    plain_blob = struct.pack("<II", len(raw_plain), len(raw_plain)) + raw_plain
-    plain_section = WADSection(
-        path_hash=1,
-        offset=0,
-        compressed_size=len(plain_blob),
-        size=len(raw_plain),
-        type=0x14,
+    plain = b"ABCD"
+    raw = b"hello-zstd"
+    compressed = backend().compress(raw)
+    stored = plain + compressed
+    wad.subchunk_toc = bytes(16) + b"".join(
+        struct.pack("<IIQ", len(chunk), size, xxhash.xxh3_64_intdigest(chunk))
+        for chunk, size in [(plain, len(plain)), (compressed, len(raw))]
     )
-    assert wad._decompress_subchunks(plain_section, plain_blob) == raw_plain
-
-    raw_zstd = b"hello-zstd"
-    compressed = zstd.compress(raw_zstd)
-    zstd_blob = struct.pack("<II", len(compressed), len(raw_zstd)) + compressed
-    zstd_section = WADSection(
-        path_hash=2,
-        offset=0,
-        compressed_size=len(zstd_blob),
-        size=len(raw_zstd),
-        type=0x14,
-    )
-    assert wad._decompress_subchunks(zstd_section, zstd_blob) == raw_zstd
+    entry = WADSection(1, 0, len(stored), len(plain + raw), 0x24, first_subchunk_index=1)
+    assert wad._decompress_subchunks(entry, stored) == plain + raw
+    with pytest.raises(MalformedSubchunkError):
+        wad._decompress_subchunks(entry, b"X" + stored[1:])
 
 
 def test_extract_by_section_handles_all_main_branches(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -78,7 +68,7 @@ def test_extract_by_section_handles_all_main_branches(monkeypatch: pytest.Monkey
     assert wad.extract_by_section(section_gzip, tmp_path / "gzip.bin", raw=True, data=gzip_data) == payload
 
     # type=3 zstd
-    zstd_data = zstd.compress(payload)
+    zstd_data = backend().compress(payload)
     section_zstd = WADSection(3, 0, len(zstd_data), len(payload), 3)
     assert wad.extract_by_section(section_zstd, tmp_path / "zstd.bin", raw=True, data=zstd_data) == payload
 

@@ -9,13 +9,17 @@
 # @Detail  : bnk文件解析, audio.bnk
 
 
+import logging
 from typing import Any, Dict, List, Optional, Set
 
-from loguru import logger
+from league_tools.core.binary import BinaryReader
+from league_tools.core.section import MediaArchive, WemFile
 
-from league_tools.core.section import SectionNoId, WemFile
-
+from .framing import read_hirc_125
+from .recovery import RecoveryIssue, expanded_directory, recover_media
 from .section import BKHD, DATA, DIDX
+
+logger = logging.getLogger(__name__)
 
 
 class BNKError(Exception):
@@ -56,7 +60,7 @@ class BNKSectionError(BNKError):
         super().__init__(f"区块 {section_name} 解析错误: {message}", *args)
 
 
-class BNK(SectionNoId):
+class BNK(MediaArchive):
     """
     Wwise BNK文件解析器
 
@@ -74,7 +78,7 @@ class BNK(SectionNoId):
     - DATA: Data - 内嵌WEM文件的实际音频数据
 
     注意:
-    - HIRC区块(音频层次结构和事件数据)已移至wwiser模块处理
+    - HIRC区块(音频层次结构和事件数据)已移至 NativeHIRC 处理
 
     异常处理说明:
     1. BNKHeaderError: 文件头不是BKHD时抛出，表示这不是有效的BNK文件
@@ -88,18 +92,22 @@ class BNK(SectionNoId):
 
     # 当前支持的资源库生成器版本列表
     SUPPORTED_VERSIONS = {
+        125,
         132,  # mode_slime2018_sfx_audio.bnk
         134,
         145,
     }
 
     __slots__ = [
-        "_sections",  # 存储解析后的所有区块
         "_bkhd_section",  # BKHD区块的直接引用
-        "_didx_section",  # DIDX区块的直接引用
         "_data_section",  # DATA区块的直接引用
+        "_didx_section",  # DIDX区块的直接引用
         "_files",  # 存储WEM文件列表
+        "_recovered",
+        "_sections",  # 存储解析后的所有区块
         "is_compatible",  # 是否与当前解析器兼容
+        "recovery_issues",
+        "restored_crlf",
     ]
 
     # 区块解析器映射（除BKHD外的其他区块）
@@ -121,6 +129,9 @@ class BNK(SectionNoId):
         self._data_section: Optional[DATA] = None
         self._files: List[WemFile] = []
         self.is_compatible = False
+        self.restored_crlf = 0
+        self.recovery_issues: tuple[RecoveryIssue, ...] = ()
+        self._recovered = None
 
         # 1. 首先解析BKHD区块
         try:
@@ -167,7 +178,7 @@ class BNK(SectionNoId):
             # 验证文件头
             file_header = self._data.customize("<4s")
             if file_header != self.FILE_HEADER:
-                error_msg = f"无效的BNK文件：文件头 {file_header.decode('ascii', errors='backslashreplace')} 不是有效的BKHD标识"
+                error_msg = f"无效的BNK文件：文件头 {file_header!r} 不是有效的BKHD标识"
                 logger.error(error_msg)
 
                 # 使用专门的BNKHeaderError，表示这可能不是BNK文件
@@ -177,6 +188,8 @@ class BNK(SectionNoId):
             section_length = self._data.customize("<L")
             logger.debug(f"发现BKHD区块，长度: {section_length} 字节")
 
+            if section_length is None or not 16 <= section_length <= self._data.end - 8:
+                raise BNKFormatError("BKHD 长度异常")
             # 读取BKHD数据并解析
             section_data = self._data.binary(section_length)
             self._bkhd_section = BKHD(section_data)
@@ -221,6 +234,22 @@ class BNK(SectionNoId):
             logger.warning(f"BNK版本 {version} 不在支持列表中")
             return False
 
+    def _recover_expanded_audio(self, size: int) -> bool:
+        """仅对紧随 BKHD 的错位 DIDX 和末尾 DATA 尝试逐条恢复。"""
+        expanded = expanded_directory(self._data, size)
+        if expanded is None:
+            return False
+        directory, length, restored = expanded
+        index = DIDX(directory)
+        data_start = self._data.buffer.tell()
+        try:
+            self._recovered, self.recovery_issues, removed = recover_media(self._data, index.files, length)
+        except ValueError as exc:
+            raise BNKSectionError("DATA", f"BNK 125 @ {data_start}: {exc}") from exc
+        self._sections[b"DIDX"] = index
+        self.restored_crlf = restored + removed
+        return True
+
     def _parse_remaining_sections(self):
         """
         解析BKHD之后的其他区块
@@ -229,10 +258,20 @@ class BNK(SectionNoId):
         :raises BNKSectionError: 当特定区块解析失败时
         """
         try:
-            # 从当前位置继续读取剩余区块
+            first_section = self._data.buffer.tell()
             while not self._data.is_end():
                 # 读取区块标识和长度
-                section_id, section_length = self._data.customize("<4sL", False)
+                pos = self._data.buffer.tell()
+                header = self._data.customize("<4sL", False)
+                if not header:
+                    raise BNKSectionError("header", f"偏移 {pos} 区块头截断")
+                section_id, section_length = header
+                if section_length > self._data.end - self._data.buffer.tell():
+                    raise BNKSectionError(
+                        repr(section_id),
+                        f"BNK {self.get_soundbank_version()} 偏移 {pos} 区块长度 {section_length} 越界，"
+                        "无法确认后续媒体边界",
+                    )
                 section_id_str = section_id.decode("ascii", errors="backslashreplace")
                 logger.debug(f"发现区块: {section_id_str}, 长度: {section_length} 字节")
 
@@ -242,19 +281,35 @@ class BNK(SectionNoId):
                     logger.debug("跳过重复的BKHD区块")
                     continue
 
-                # 跳过HIRC区块，由wwiser模块处理
+                # 跳过HIRC区块，由 NativeHIRC 处理
                 if section_id == b"HIRC":
-                    self._data.seek(section_length)
-                    logger.debug("跳过HIRC区块，该区块由wwiser模块处理")
+                    if self.get_soundbank_version() == 125:
+                        _, self.restored_crlf = read_hirc_125(self._data, section_length, BNKFormatError)
+                    else:
+                        self._data.seek(section_length)
+                    logger.debug("跳过HIRC区块，该区块由 NativeHIRC 处理")
                     continue
 
                 # 获取对应的解析器
                 parser_class = self.SECTION_PARSERS.get(section_id)
 
+                if (
+                    section_id == b"DIDX"
+                    and parser_class is DIDX
+                    and self.get_soundbank_version() == 125
+                    and pos == first_section
+                    and self._recover_expanded_audio(section_length)
+                ):
+                    return
+
                 if parser_class:
                     # 解析已知区块
                     try:
-                        section_data = self._data.binary(section_length)
+                        if section_id in self._sections:
+                            raise BNKFormatError(f"重复区块 {section_id_str}")
+                        section_data = (BinaryReader(self._data.window(section_length))
+                                        if section_id == b"DATA" and parser_class is DATA
+                                        else self._data.binary(section_length))
 
                         # 创建区块对象并解析
                         section_obj = parser_class(section_data)
@@ -295,12 +350,45 @@ class BNK(SectionNoId):
         # 关联数据
         if self._didx_section:
             # 即使没有DATA区块，也从DIDX初始化文件列表（仅含元数据）
-            self._files = list(self._didx_section.files)
+            self._files = self._didx_section.files
+            if isinstance(self._data_section, DATA):
+                end = self._data_section._data.end
+                for entry in self._files:
+                    if entry.offset + entry.length > end:
+                        raise BNKFormatError(f"媒体 {entry.id} 超出 DATA")
 
-            # 如果存在DATA区块，则填充数据
-            if self._data_section:
-                logger.debug("开始关联DIDX和DATA区块...")
-                self._data_section.get_files(self._files)  # get_files会原地修改列表
+    format_error = BNKFormatError
+
+    @property
+    def files(self) -> List[WemFile]:
+        """DIDX 原始顺序，偏移量相对于 DATA 区块。"""
+        return self._files
+
+    @property
+    def has_data(self) -> bool:
+        """是否存在 DATA。受损库中不可读取的目录项见 recovery_issues。"""
+        return self._data_section is not None or self._recovered is not None
+
+    def _read_payload(self, item: WemFile) -> bytes:
+        if not self.has_data:
+            raise BNKFormatError("内嵌媒体缺少 DATA")
+        if self._data is None:
+            raise ValueError("BNK 已关闭")
+        if self._recovered is not None:
+            span = self._recovered.get(item.offset)
+            if span is None:
+                raise BNKFormatError(f"媒体 {item.id} 的偏移 {item.offset} 不在恢复目录中")
+            if isinstance(span, RecoveryIssue):
+                raise BNKFormatError(f"媒体 {item.id} @ {span.source_offset}: {span.reason}")
+            try:
+                return span.read(self._data)
+            except ValueError as exc:
+                raise BNKFormatError(f"媒体 {item.id}: {exc}") from exc
+        reader = self._data_section._data
+        if min(item.offset, item.length) < 0 or item.offset + item.length > reader.end:
+            raise BNKFormatError(f"媒体 {item.id} 超出 DATA")
+        reader.seek(item.offset, 0)
+        return reader.bytes(item.length)
 
     def get_soundbank_id(self) -> Optional[int]:
         """获取音频资源库ID"""
@@ -324,9 +412,19 @@ class BNK(SectionNoId):
 
         如果BNK文件包含DATA区块，则返回的WemFile对象将包含完整的二进制数据。
         否则，只包含元数据（ID、偏移、长度）。
+        存在 recovery_issues 时在批量填充前抛出 BNKFormatError。
 
         :return: WemFile对象列表
         """
+        if self.recovery_issues:
+            raise BNKFormatError(
+                f"有 {len(self.recovery_issues)} 项媒体无法唯一还原，"
+                "请检查 recovery_issues 并用 read_wem 读取已确认的条目"
+            )
+        if self.has_data:
+            for record in self.files:
+                if record.data is None:
+                    record.data = self._read_payload(record)
         return self._files
 
     @classmethod
@@ -339,10 +437,9 @@ class BNK(SectionNoId):
         if not self._bkhd_section:
             return "无效的BNK文件（未找到或无法解析BKHD区块）"
 
-        section_count = len(self._sections)
-        parsed_sections = ", ".join(
-            [s.decode("ascii", errors="replace") for s in self._sections.keys()]
-        )
+        sections = [s.decode("ascii", errors="replace") for s in self._sections]
+        if self._recovered is not None:
+            sections.append(f"DATA 逐条恢复，{len(self.recovery_issues)} 项不可读")
 
         compatibility = "兼容" if self.is_compatible else "不兼容"
 
@@ -350,5 +447,5 @@ class BNK(SectionNoId):
             f"资源库ID: {self.get_soundbank_id()}, "
             f"版本: {self.get_soundbank_version()} ({compatibility}), "
             f"语言ID: {self.get_language_id()}, "
-            f"已解析区块数: {section_count} ({parsed_sections})"
+            f"已解析区块数: {len(sections)} ({', '.join(sections)})"
         )

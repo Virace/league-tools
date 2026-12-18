@@ -10,9 +10,7 @@
 - 不依赖 `wwiser -> XML`
 - 更适合批量映射和真实样本分析
 
-如果需要更完整的 BNK/HIRC 结构或 XML 对照，再切到 `WwiserHIRC`。
-
-当前 `NativeHIRC` 与 `WwiserHIRC` 都支持以下几类基础映射链路：
+单条查询见[接口说明](native_audio_migration.md)。运行时只使用原生解析。
 
 - `Event -> Action -> Sound`
 - `Event -> Action -> RandomContainer / SwitchContainer -> Sound`
@@ -99,110 +97,13 @@ SwitchCntr (HIRCType.SWITCH_CONTAINER = 6)
 └── child_ids: [44444, 55555, 66666]  # 根据切换状态选择
 ```
 
-#### 4.4 音乐切换容器 (MusicSwitchContainer)
-```
-MusicSwitchCntr (HIRCType.MUSIC_SWITCH_CONTAINER = 12)
-├── object_id: 555666777
-├── direct_parent_id: 444555666
-└── child_ids: [70001, 70002, 70003]  # 下游通常接 MusicRandom / MusicSegment
-```
+#### 4.4 音乐切换与播放列表
 
-说明：
+类型 12 从决策树读取目标，类型 13 从有序播放列表读取 SegmentID。playback_ids 保留非零引用顺序与重复项，child_ids 记录容器归属，transition_ids 单独记录过渡信息。仅有归属的音频见 structural_ids，不能自动加入播放候选。
 
-- `MusicSwitch` 内部还存在 `rules / nodes / arguments / transition` 等结构。
-- 对事件映射来说，最关键的是先恢复可遍历的下游节点链路，再继续走到最终资源 ID。
-- `WwiserHIRC` 当前从下面这个 XML 位置提取可遍历的目标节点：
+#### 4.5 音乐段与轨道
 
-```text
-.//list[@name='pNodes']//field[@name='audioNodeId']
-```
-
-对应的 `wwiser` XML 树通常是：
-
-```text
-CAkMusicSwitchCntr
-└── MusicSwitchCntrInitialValues
-    └── pNodes
-        └── audioNodeId
-```
-
-#### 4.5 音乐随机/播放列表容器 (MusicRandom / Playlist)
-```
-MusicRandomCntr (HIRCType.MUSIC_RANDOM_CONTAINER = 13)
-├── object_id: 70001
-├── direct_parent_id: 555666777
-└── child_ids: [80001, 80002]  # 下游通常接 MusicSegment
-```
-
-`WwiserHIRC` 当前从下面这个 XML 位置提取 `SegmentID` 作为 `child_ids`：
-
-```text
-.//list[@name='pPlayList']//field[@name='SegmentID']
-```
-
-对应树形位置：
-
-```text
-CAkMusicRanSeqCntr
-└── MusicRanSeqCntrInitialValues
-    └── pPlayList
-        └── SegmentID
-```
-
-#### 4.6 音乐段容器 (MusicSegment)
-```
-MusicSegmentCntr (HIRCType.MUSIC_SEGMENT_CONTAINER = 10)
-├── object_id: 80001
-├── direct_parent_id: 70001
-└── child_ids: [90001, 90002]  # 下游接 MusicTrack
-```
-
-`WwiserHIRC` 当前直接从 `MusicSegment` 内部的 `ulChildID` 字段提取子轨道：
-
-```text
-.//field[@name='ulChildID']
-```
-
-常见树形位置：
-
-```text
-CAkMusicSegment
-└── MusicSegmentInitialValues
-    ├── ulNumChilds
-    └── ulChildID
-```
-
-#### 4.7 音乐轨道 (MusicTrack)
-```
-MusicTrack (HIRCType.MUSIC_TRACK = 11)
-├── object_id: 90001
-└── file_ids: [12345, 67890]
-```
-
-说明：
-
-- `MusicTrack.file_ids` 直接对应最终音频资源 ID。
-- 也就是说，拿到这里的 `file_ids` 后，就已经完成了“事件 -> 资源 ID”的核心映射。
-- `WwiserHIRC` 当前从下面这个 XML 位置提取最终资源 ID：
-
-```text
-.//list[@name='pPlaylist']//field[@name='sourceID']
-```
-
-对应树形位置：
-
-```text
-CAkMusicTrack
-└── MusicTrackInitialValues
-    └── pPlaylist
-        └── sourceID
-```
-
-这里拿到的 `sourceID` 就是最终资源 ID，也就是：
-
-```text
-sourceID == <sourceID>.wem
-```
+类型 10 沿子轨道递归，类型 11 从轨道播放项获取媒体 ID。最终候选过滤零值并排序去重。
 
 #### 4.8 一个真实的音乐容器链路示意
 ```
@@ -265,16 +166,8 @@ class AudioMapping:
 - 支持映射合并和统计功能
 
 #### 2. AudioEventMapper 映射器
-```python
-class AudioEventMapper:
-    def __init__(self, events_input: Union[BIN, List[str]], hirc)
-    def build_mapping(self) -> AudioMapping
-```
 
-**职责**：
-- 从事件输入源构建映射关系
-- 支持灵活输入（BIN文件或字符串列表）
-- 使用BFS算法遍历容器层级
+按输入事件收集各 Bank 内部可达的引用，最后按名称合并。保留缺失场景与来源请使用 resolve_event。
 
 #### 3. MappingAnalyzer 分析器
 ```python
@@ -292,23 +185,7 @@ class MappingAnalyzer:
 
 ## 映射算法
 
-### BFS遍历算法
-使用广度优先搜索（BFS）遍历容器层级：
-
-```python
-1. 从Event的所有Action开始
-2. 对每个Action获取目标对象ID
-3. 检查目标对象类型：
-   - Sound: 添加source_id到结果
-   - MusicTrack: 添加file_ids到结果
-   - Container: 将所有子对象加入队列
-4. 重复直到队列为空
-```
-
-### 时间复杂度
-- **构建阶段**: O(n × k)，n为事件数量，k为平均容器深度
-- **查询阶段**: O(1)，双向映射提供常数时间查询
-- 相比嵌套循环的O(n³)大幅提升性能
+每个请求使用独立的待查栈，按对象和结构语境记录已访问项，循环及不同分支共享的节点不会无限展开。遍历成本由当前可达对象与边数决定，最终候选还需排序。
 
 ## 映射关系表
 
@@ -317,8 +194,8 @@ class MappingAnalyzer:
 | 1 | **Event** | 4 | 事件入口 | event_ids: Action ID列表 |
 | 2 | **Action** | 3 | 动作定义 | id_ext: 目标对象ID |
 | 3 | **Container** | 5,6 | 普通容器组织 | child_ids: 子对象ID列表 |
-| 4 | **MusicSwitchContainer** | 12 | 音乐切换入口 | child_ids: 音乐子节点ID |
-| 5 | **MusicRandom / Playlist** | 13 | 音乐随机或播放列表容器 | child_ids: Segment ID列表 |
+| 4 | MusicSwitchContainer | 12 | 音乐切换入口 | playback_ids |
+| 5 | MusicRandom / Playlist | 13 | 音乐播放列表 | playback_ids |
 | 6 | **MusicSegment** | 10 | 音乐段 | child_ids: Track ID列表 |
 | 7 | **MusicTrack** | 11 | 音乐轨道 | file_ids: 最终资源ID列表 |
 | 8 | **Sound** | 2 | 普通音频对象 | source_id: 最终音频文件ID |
@@ -399,18 +276,6 @@ mapping = mapper.build_mapping()
 print(f"成功处理了 {len(mapping.get_all_event_names())} 个事件")
 ```
 
-### 方式3: 需要完整 XML/HIRC 结构时使用 WwiserHIRC
-```python
-from league_tools import BIN, WwiserHIRC, AudioEventMapper
-from league_tools.utils.wwiser import WwiserManager
-
-bin_file = BIN('skin0.bin')
-wm = WwiserManager()
-hirc = WwiserHIRC.from_bnk('events.bnk', wwiser_manager=wm)
-mapping = AudioEventMapper(bin_file, hirc).build_mapping()
-```
-
-### 合并多个映射（处理多category）
 ```python
 # 处理VO事件
 vo_events = ["Play_vo_Annie_Move1", "Play_vo_Annie_Attack1"]
@@ -492,7 +357,7 @@ print(f"平均每事件音频数: {stats['avg_sounds_per_event']}")
 - **双向映射**: 正向和反向查询都是O(1)复杂度
 - **批量查询**: 支持批量处理多个查询请求
 - **高效索引**: 一次性构建对象索引，避免重复查找
-- **BFS遍历**: 避免递归调用，处理复杂嵌套结构
+- **遍历**: 避免递归调用，处理复杂嵌套结构
 - **内存友好**: 使用集合和队列，空间复杂度O(n)
 - **容错性强**: 单个事件错误不影响整体处理
 

@@ -11,9 +11,12 @@
 
 from typing import List
 
-from loguru import logger
+import logging
 
 from league_tools.core.section import SectionNoIdBNK, WemFile
+
+
+logger = logging.getLogger(__name__)
 
 
 class DATAFormatError(Exception):
@@ -68,7 +71,7 @@ class DATA(SectionNoIdBNK):
                 # if len(item.data) >= 4 and item.data[:4] != b'RIFF':
                 #     logger.warning(f"文件 #{i} (ID={item.id}) 不是标准RIFF格式，缺少RIFF头")
 
-                logger.trace(f"读取文件 #{i}: ID={item.id}, 大小={len(item.data)}字节")
+                logger.debug(f"读取文件 #{i}: ID={item.id}, 大小={len(item.data)}字节")
 
             return files
 

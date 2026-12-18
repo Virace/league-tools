@@ -1,21 +1,10 @@
-"""原生 HIRC 二进制解析。
-
-当前 `MusicSwitch` 相关字段布局、跳读顺序与版本分支，曾参考
-`Neinndall/AssetsManager` 的 BNK 解析实现做交叉校验，用于确认
-Wwise 145 样本在 `MusicSwitch` / `MusicTrack` / `MusicSegment`
-链路上的偏移处理。
-
-这里的参考主要用于校准二进制字段读取顺序；BNK 文件格式本身、
-`wwiser` 导出的 XML 结构以及项目内真实样本回归仍是本模块的主要事实来源。
-"""
+"""直接解析 Wwise 音频事件需要的对象，字段对照依据见 docs/formats_bnk.md。"""
 
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Optional, Union
-
-from loguru import logger
 
 from league_tools.core.binary import BinaryReader
 from league_tools.formats.bnk.section.HIRC import (
@@ -32,9 +21,49 @@ from league_tools.formats.bnk.section.HIRC import (
     SwitchCntr,
 )
 
+from .framing import read_hirc_125
+from .resolver import EventResult, resolve_event
+
 
 class NativeHIRCError(Exception):
     """Native HIRC 解析错误。"""
+
+
+class _Cursor:
+    """HIRC 共享一份只读字节，子对象各自限制边界。"""
+
+    __slots__ = ("data", "end", "pos")
+
+    def __init__(self, data, start=0, end=None):
+        self.data = data
+        self.pos = start
+        self.end = len(data) if end is None else end
+
+    @property
+    def remaining(self):
+        return self.end - self.pos
+
+    def advance(self, length):
+        start = self.pos
+        if length < 0 or start + length > self.end:
+            raise NativeHIRCError(f"偏移 {start} 读取 {length} 字节越界")
+        self.pos += length
+        return start
+
+    skip = advance
+
+    def take(self, length):
+        start = self.advance(length)
+        return _Cursor(self.data, start, self.pos)
+
+    def u8(self):
+        return self.data[self.advance(1)]
+
+    def u16(self):
+        return struct.unpack_from("<H", self.data, self.advance(2))[0]
+
+    def u32(self):
+        return struct.unpack_from("<I", self.data, self.advance(4))[0]
 
 
 @dataclass
@@ -42,20 +71,25 @@ class NativeBank:
     """单个 BNK 的最小 HIRC 对象集合。"""
 
     filename: str
-    path: Optional[str] = None
-    version: Optional[int] = None
-    events: Dict[int, Event] = field(default_factory=dict)
-    event_actions: Dict[int, Action] = field(default_factory=dict)
-    sounds: Dict[int, Sound] = field(default_factory=dict)
-    random_containers: Dict[int, RanSeqCntr] = field(default_factory=dict)
-    switch_containers: Dict[int, SwitchCntr] = field(default_factory=dict)
-    music_segments: Dict[int, MusicSegmentCntr] = field(default_factory=dict)
-    music_playlist_containers: Dict[int, MusicRandomCntr] = field(default_factory=dict)
-    music_switch_containers: Dict[int, MusicSwitchCntr] = field(default_factory=dict)
-    music_tracks: Dict[int, MusicTrack] = field(default_factory=dict)
+    path: str | None = None
+    version: int | None = None
+    events: dict[int, Event] = field(default_factory=dict)
+    event_actions: dict[int, Action] = field(default_factory=dict)
+    sounds: dict[int, Sound] = field(default_factory=dict)
+    random_containers: dict[int, RanSeqCntr] = field(default_factory=dict)
+    switch_containers: dict[int, SwitchCntr] = field(default_factory=dict)
+    music_segments: dict[int, MusicSegmentCntr] = field(default_factory=dict)
+    music_playlist_containers: dict[int, MusicRandomCntr] = field(default_factory=dict)
+    music_switch_containers: dict[int, MusicSwitchCntr] = field(default_factory=dict)
+    music_tracks: dict[int, MusicTrack] = field(default_factory=dict)
     layer_containers: dict[int, LayerCntr] = field(default_factory=dict)
 
-    def stats(self) -> Dict[str, int]:
+    unknown_types: dict[int, int] = field(default_factory=dict)
+    bank_id: int | None = None
+    bank_type: int | None = None
+    restored_crlf: int = 0
+
+    def stats(self) -> dict[str, int]:
         """返回当前 bank 的对象统计。"""
 
         return {
@@ -83,17 +117,16 @@ class _BaseParams:
 class NativeHIRC:
     """直接从 BNK HIRC 区块构建的兼容对象图。"""
 
-    __slots__ = ["banks", "_use_cache", "_cache_dir"]
+    __slots__ = ["banks"]
 
     def __init__(
         self,
-        file_path: Optional[Union[str, Path]] = None,
-        cache_dir: Optional[Union[str, Path]] = None,
+        file_path: str | Path | None = None,
+        cache_dir: str | Path | None = None,
         use_cache: bool = True,
     ) -> None:
-        self.banks: Dict[str, NativeBank] = {}
-        self._use_cache = use_cache
-        self._cache_dir = Path(cache_dir) if cache_dir is not None else None
+        self.banks: dict[str, NativeBank] = {}
+        # 旧参数仅为调用兼容，不创建磁盘缓存。
 
         if file_path is not None:
             self.load_file(file_path)
@@ -101,20 +134,38 @@ class NativeHIRC:
     @classmethod
     def from_bnk(
         cls,
-        bnk_file: Union[str, Path],
-        cache_dir: Optional[Union[str, Path]] = None,
+        bnk_file: str | Path,
+        cache_dir: str | Path | None = None,
         use_cache: bool = True,
-    ) -> "NativeHIRC":
+    ) -> NativeHIRC:
         """从 BNK 文件创建 NativeHIRC 实例。"""
 
         return cls(bnk_file, cache_dir=cache_dir, use_cache=use_cache)
 
+    @classmethod
+    def from_stream(cls, stream, *, name: str) -> NativeHIRC:
+        """借用可定位的完整 BNK 流。读取后不关闭流，图不再依赖来源。"""
+        graph = cls()
+        bank = NativeBank(filename=name)
+        with BinaryReader(stream, close_source=False) as reader:
+            graph._parse_sections(reader, bank)
+        graph.add_bank(bank)
+        return graph
+
+    def resolve_event(
+        self, event_id: int, *, bank: str | None = None, play_only: bool = False
+    ) -> EventResult:
+        """默认解析完整事件。play_only 求值明确的 Play 及已验证版本的同库 PlayEvent。"""
+        return resolve_event(self.banks, event_id, bank=bank, play_only=play_only)
+
     def add_bank(self, bank: NativeBank) -> None:
         """添加已解析的 bank。"""
 
+        if bank.filename in self.banks:
+            raise NativeHIRCError(f"重复 Bank 名称 {bank.filename}")
         self.banks[bank.filename] = bank
 
-    def load_file(self, file_path: Union[str, Path]) -> None:
+    def load_file(self, file_path: str | Path) -> None:
         """加载并解析单个 BNK 文件。"""
 
         path = Path(file_path)
@@ -133,43 +184,80 @@ class NativeHIRC:
     def _parse_sections(self, reader: BinaryReader, bank: NativeBank) -> None:
         """读取 BKHD/HIRC 区块。"""
 
+        seen = set()
         while not reader.is_end():
             header = reader.customize("<4sI", False)
             if not header:
-                break
-            section_id, section_size = header
-            section_reader = reader.binary(section_size)
-
+                raise NativeHIRCError("BNK 区块头截断")
+            section_id, size = header
+            if size > reader.end - reader.buffer.tell():
+                raise NativeHIRCError(
+                    f"BNK {bank.version} @ {reader.buffer.tell() - 8} {section_id!r} 区块越界"
+                )
             if section_id == b"BKHD":
-                bank.version = self._read_u32(section_reader, "BKHD.bank_version")
+                if bank.version is not None or size < 8:
+                    raise NativeHIRCError("BKHD 重复或截断")
+                bank.version = reader.customize("<I")
+                if bank.version is None:
+                    raise NativeHIRCError("BKHD 截断")
+                bank.bank_id = reader.customize("<I")
+                if bank.version >= 144 and size >= 24:
+                    reader.skip(12)
+                    bank.bank_type = reader.customize("<I")
+                    reader.skip(size - 24)
+                else:
+                    reader.skip(size - 8)
             elif section_id == b"HIRC":
-                self._parse_hirc_section(section_reader, bank)
+                if bank.version not in (125, 132, 134, 145):
+                    raise NativeHIRCError(f"缺少 BKHD 或未验证的 HIRC 版本 {bank.version}")
+                if bank.version == 125:
+                    data, bank.restored_crlf = read_hirc_125(reader, size, NativeHIRCError)
+                else:
+                    data = reader.bytes(size)
+                    if len(data) != size:
+                        raise NativeHIRCError("HIRC 截断")
+                self._parse_hirc_section(_Cursor(data), bank, seen)
+            else:
+                reader.skip(size)
+        if bank.version is None:
+            raise NativeHIRCError("缺少 BKHD")
 
-    def _parse_hirc_section(self, reader: BinaryReader, bank: NativeBank) -> None:
-        """解析 HIRC 区块内的对象。"""
-
-        object_count = self._read_u32(reader, "HIRC.object_count")
-        version = bank.version or 145
-
-        for _ in range(object_count):
-            object_type = self._read_u8(reader, "HIRC.object_type")
-            section_size = self._read_u32(reader, "HIRC.section_size")
-            object_reader = reader.binary(section_size)
-            self._parse_hirc_object(object_type, object_reader, bank, version)
+    def _parse_hirc_section(self, reader, bank, seen):
+        count = reader.u32()
+        for _ in range(count):
+            kind = reader.u8()
+            size = reader.u32()
+            obj = reader.take(size)
+            if size < 4:
+                raise NativeHIRCError("HIRC 对象缺少 ID")
+            identity = struct.unpack_from("<I", obj.data, obj.pos)[0]
+            if identity in seen:
+                raise NativeHIRCError(f"Bank 内对象 ID 重复 {identity}")
+            seen.add(identity)
+            try:
+                self._parse_hirc_object(kind, obj, bank, bank.version)
+            except NativeHIRCError as exc:
+                raise NativeHIRCError(f"{bank.filename} 类型 {kind} 对象 {identity}: {exc}") from exc
+        if reader.remaining:
+            raise NativeHIRCError("HIRC 对象数与区块长度不符")
 
     def _parse_hirc_object(
         self,
         object_type: int,
-        reader: BinaryReader,
+        reader: _Cursor,
         bank: NativeBank,
         version: int,
     ) -> None:
         """按对象类型分发解析。"""
 
+        if version == 125 and object_type not in (2, 3, 4, 5, 6):
+            # 125 仅核实了普通事件、动作、声音、随机与切换容器。
+            bank.unknown_types[reader.u32()] = object_type
+            return
         try:
             hirc_type = HIRCType(object_type)
         except ValueError:
-            logger.debug(f"跳过暂未支持的 HIRC 类型: {object_type}")
+            bank.unknown_types[reader.u32()] = object_type
             return
 
         if hirc_type == HIRCType.EVENT:
@@ -178,7 +266,7 @@ class NativeHIRC:
             return
 
         if hirc_type == HIRCType.ACTION:
-            action = self._parse_action(reader)
+            action = self._parse_action(reader, version)
             bank.event_actions[action.object_id] = action
             return
 
@@ -221,38 +309,37 @@ class NativeHIRC:
             track = self._parse_music_track(reader)
             bank.music_tracks[track.object_id] = track
 
-    def _parse_event(self, reader: BinaryReader) -> Event:
+    def _parse_event(self, reader: _Cursor) -> Event:
         """解析 Event 对象。"""
 
-        object_id = self._read_u32(reader, "Event.object_id")
-        action_count = self._read_u8(reader, "Event.action_count")
-        action_ids = [
-            self._read_u32(reader, "Event.action_id") for _ in range(action_count)
-        ]
+        object_id = reader.u32()
+        action_count = reader.u8()
+        action_ids = [reader.u32() for _ in range(action_count)]
         return Event(object_id=object_id, event_ids=action_ids)
 
-    def _parse_action(self, reader: BinaryReader) -> Action:
+    def _parse_action(self, reader: _Cursor, version: int) -> Action:
         """解析 Action 对象。"""
 
-        object_id = self._read_u32(reader, "Action.object_id")
-        scope = self._read_u8(reader, "Action.scope")
-        action_type_code = self._read_u8(reader, "Action.action_type")
+        object_id = reader.u32()
+        scope = reader.u8()
+        action_type_code = reader.u8()
         action_type = scope | (action_type_code << 8)
 
         if action_type in (0x1901, 0x1204):
-            reader.skip(5)
-            count_a = self._read_u8(reader, "Action.count_a")
+            target_id = reader.u32()
+            reader.skip(1)
+            count_a = reader.u8()
             reader.skip(5 * count_a)
-            count_b = self._read_u8(reader, "Action.count_b")
+            count_b = reader.u8()
             reader.skip(9 * count_b)
-            first_id = self._read_u32(reader, "Action.first_special_id")
-            second_id = self._read_u32(reader, "Action.second_special_id")
+            first_id = reader.u32()
+            second_id = reader.u32()
 
             if action_type == 0x1901:
                 return Action(
                     object_id=object_id,
                     action_type=action_type,
-                    id_ext=None,
+                    id_ext=target_id,
                     switch_group_id=first_id,
                     switch_state_id=second_id,
                     state_group_id=None,
@@ -262,14 +349,22 @@ class NativeHIRC:
             return Action(
                 object_id=object_id,
                 action_type=action_type,
-                id_ext=None,
+                id_ext=target_id,
                 switch_group_id=None,
                 switch_state_id=None,
                 state_group_id=first_id,
                 target_state_id=second_id,
             )
 
-        target_id = self._read_u32(reader, "Action.target_id")
+        target_id = reader.u32()
+        bank_id = bank_type = None
+        if action_type_code == 4:
+            reader.skip(1)
+            self._skip_init_params(reader)
+            reader.skip(1)
+            bank_id = reader.u32()
+            if version >= 144:
+                bank_type = reader.u32()
         return Action(
             object_id=object_id,
             action_type=action_type,
@@ -278,21 +373,23 @@ class NativeHIRC:
             switch_state_id=None,
             state_group_id=None,
             target_state_id=None,
+            bank_id=bank_id,
+            bank_type=bank_type,
         )
 
-    def _parse_sound(self, reader: BinaryReader) -> Sound:
+    def _parse_sound(self, reader: _Cursor) -> Sound:
         """解析 Sound 对象。"""
 
-        object_id = self._read_u32(reader, "Sound.object_id")
+        object_id = reader.u32()
         reader.skip(4)
-        stream_type = self._read_u8(reader, "Sound.stream_type")
-        source_id = self._read_u32(reader, "Sound.source_id")
+        stream_type = reader.u8()
+        source_id = reader.u32()
         return Sound(object_id=object_id, source_id=source_id, stream_type=stream_type)
 
-    def _parse_random_container(self, reader: BinaryReader, version: int) -> RanSeqCntr:
+    def _parse_random_container(self, reader: _Cursor, version: int) -> RanSeqCntr:
         """解析 Random/Sequence Container。"""
 
-        object_id = self._read_u32(reader, "RandomContainer.object_id")
+        object_id = reader.u32()
         base_params = self._parse_base_params(reader, version)
         reader.skip(24)
         child_ids = self._read_u32_list(reader, "RandomContainer.child_ids")
@@ -302,10 +399,10 @@ class NativeHIRC:
             child_ids=child_ids,
         )
 
-    def _parse_switch_container(self, reader: BinaryReader, version: int) -> SwitchCntr:
+    def _parse_switch_container(self, reader: _Cursor, version: int) -> SwitchCntr:
         """解析 Switch Container。"""
 
-        object_id = self._read_u32(reader, "SwitchContainer.object_id")
+        object_id = reader.u32()
         base_params = self._parse_base_params(reader, version)
         reader.skip(1)
         if version <= 0x59:
@@ -319,8 +416,8 @@ class NativeHIRC:
             child_ids=child_ids,
         )
 
-    def _parse_layer_container(self, reader: BinaryReader, version: int) -> LayerCntr:
-        object_id = self._read_u32(reader, "LayerContainer.object_id")
+    def _parse_layer_container(self, reader: _Cursor, version: int) -> LayerCntr:
+        object_id = reader.u32()
         base_params = self._parse_base_params(reader, version)
         child_ids = self._read_u32_list(reader, "LayerContainer.child_ids")
         return LayerCntr(
@@ -329,12 +426,10 @@ class NativeHIRC:
             child_ids=child_ids,
         )
 
-    def _parse_music_segment(
-        self, reader: BinaryReader, version: int
-    ) -> MusicSegmentCntr:
+    def _parse_music_segment(self, reader: _Cursor, version: int) -> MusicSegmentCntr:
         """解析 Music Segment。"""
 
-        object_id = self._read_u32(reader, "MusicSegment.object_id")
+        object_id = reader.u32()
         reader.skip(1)
         base_params = self._parse_base_params(reader, version)
         child_ids = self._read_u32_list(reader, "MusicSegment.child_ids")
@@ -344,78 +439,111 @@ class NativeHIRC:
             child_ids=child_ids,
         )
 
-    def _parse_music_playlist_container(
-        self, reader: BinaryReader, version: int
-    ) -> MusicRandomCntr:
+    def _parse_music_playlist_container(self, reader: _Cursor, version: int) -> MusicRandomCntr:
         """解析 Music Playlist Container。"""
 
-        object_id = self._read_u32(reader, "MusicPlaylist.object_id")
+        object_id = reader.u32()
         reader.skip(1)
         base_params = self._parse_base_params(reader, version)
         child_ids = self._read_u32_list(reader, "MusicPlaylist.child_ids")
-        return MusicRandomCntr(
-            object_id=object_id,
-            direct_parent_id=base_params.parent_id,
-            child_ids=child_ids,
-        )
+        # 旧调用方可提供仅含 Children 的投影，此时不能确认播放列表。
+        if not reader.remaining:
+            return MusicRandomCntr(object_id, base_params.parent_id, child_ids)
+        transitions = self._transitions(reader, version)
+        count = reader.u32()
+        if count * 30 != reader.remaining:
+            raise NativeHIRCError("播放列表长度异常")
+        pending = 1 if count else 0
+        playable = []
+        for _ in range(count):
+            if not pending:
+                raise NativeHIRCError("播放列表存在孤立节点")
+            segment = reader.u32()
+            reader.skip(4)
+            pending += reader.u32() - 1
+            reader.skip(18)
+            if segment:
+                playable.append(segment)
+        if pending:
+            raise NativeHIRCError("播放列表缺少子项")
+        return MusicRandomCntr(object_id, base_params.parent_id, child_ids, playable, transitions)
 
-    def _parse_music_switch_container(
-        self, reader: BinaryReader, version: int
-    ) -> MusicSwitchCntr:
-        """解析 Music Switch Container。"""
-
-        object_id = self._read_u32(reader, "MusicSwitch.object_id")
-        reader.skip(1)
-        base_params = self._parse_base_params(reader, version)
-        child_ids = self._read_u32_list(reader, "MusicSwitch.child_ids")
+    def _transitions(self, reader, version):
+        """读取公共节拍、Stinger 与过渡规则，过渡段单独记录。"""
         reader.skip(23)
-        stinger_count = self._read_u32(reader, "MusicSwitch.stinger_count")
-        reader.skip(24 * stinger_count)
-        rule_count = self._read_u32(reader, "MusicSwitch.rule_count")
+        reader.skip(24 * reader.u32())
+        segments = []
+        for _ in range(reader.u32()):
+            reader.skip(4 * reader.u32())
+            reader.skip(4 * reader.u32())
+            reader.skip(45 if version <= 132 else 47)
+            if reader.u8():
+                segments.append(reader.u32())
+                reader.skip(26)
+        return tuple(segments)
 
-        for _ in range(rule_count):
-            source_count = self._read_u32(reader, "MusicSwitch.rule_source_count")
-            reader.skip(4 * source_count)
-            destination_count = self._read_u32(
-                reader, "MusicSwitch.rule_destination_count"
-            )
-            reader.skip(4 * destination_count)
-            # AssetsManager 在这里按 <=0x84 / >0x84 分支；
-            # 16.5 的 bank 版本 145 需要走 47 字节分支，否则后续字段会错位。
-            reader.skip(45 if version <= 0x84 else 47)
-            has_transition = self._read_u8(reader, "MusicSwitch.has_transition")
-            if has_transition:
-                reader.skip(30)
+    def _parse_music_switch_container(self, reader, version):
+        object_id = reader.u32()
+        reader.skip(1)
+        base = self._parse_base_params(reader, version)
+        children = self._read_u32_list(reader, "MusicSwitch.child_ids")
+        transitions = self._transitions(reader, version)
+        if not reader.remaining:
+            return MusicSwitchCntr(object_id, base.parent_id, children, None, transitions)
+        reader.skip(1)
+        depth = reader.u32()
+        reader.skip(5 * depth)
+        size = reader.u32()
+        reader.skip(1)
+        if size != reader.remaining or size % 12:
+            raise NativeHIRCError("音乐决策树长度异常")
+        # 兄弟节点连续存储，其后按父节点顺序展开各自的子树。
+        total = size // 12
+        stack = [(1, 0)] if total else []
+        playable = []
+        while stack:
+            count, level = stack.pop()
+            branches = []
+            for _ in range(count):
+                reader.skip(4)
+                value = reader.u32()
+                reader.skip(4)
+                start, length = value & 0xFFFF, value >> 16
+                if level == depth or start > total or length > total:
+                    if value:
+                        playable.append(value)
+                elif length:
+                    if start + length > total:
+                        raise NativeHIRCError("音乐决策树引用越界")
+                    branches.append((length, level + 1))
+            stack.extend(reversed(branches))
+        if reader.remaining:
+            raise NativeHIRCError("音乐决策树包含孤立节点")
+        return MusicSwitchCntr(object_id, base.parent_id, children, playable, transitions)
 
-        return MusicSwitchCntr(
-            object_id=object_id,
-            direct_parent_id=base_params.parent_id,
-            child_ids=child_ids,
-        )
-
-    def _parse_music_track(self, reader: BinaryReader) -> MusicTrack:
+    def _parse_music_track(self, reader: _Cursor) -> MusicTrack:
         """解析 Music Track。"""
 
-        object_id = self._read_u32(reader, "MusicTrack.object_id")
+        object_id = reader.u32()
         reader.skip(1)
-        playlist_item_count = self._read_u32(reader, "MusicTrack.playlist_item_count")
+        playlist_item_count = reader.u32()
         reader.skip(14 * playlist_item_count)
-        source_count = self._read_u32(reader, "MusicTrack.source_count")
+        source_count = reader.u32()
         file_ids = []
 
         for _ in range(source_count):
             reader.skip(4)
-            file_ids.append(self._read_u32(reader, "MusicTrack.file_id"))
+            file_ids.append(reader.u32())
             reader.skip(36)
 
         return MusicTrack(object_id=object_id, file_ids=file_ids)
 
-    def _parse_base_params(self, reader: BinaryReader, version: int) -> _BaseParams:
+    def _parse_base_params(self, reader: _Cursor, version: int) -> _BaseParams:
         """消费容器类对象共同的 BaseParams。"""
 
         self._skip_fx(reader, version)
-        bus_id = self._read_u32(reader, "BaseParams.bus_id")
-        parent_id = self._read_u32(reader, "BaseParams.parent_id")
+        bus_id = reader.u32()
+        parent_id = reader.u32()
         reader.skip(2 if version <= 89 else 1)
         self._skip_init_params(reader)
         self._skip_pos_params(reader, version)
@@ -424,114 +552,91 @@ class NativeHIRC:
         self._skip_rtpc(reader, version)
         return _BaseParams(bus_id=bus_id, parent_id=parent_id)
 
-    def _skip_fx(self, reader: BinaryReader, version: int) -> None:
+    def _skip_fx(self, reader: _Cursor, version: int) -> None:
         """跳过 BaseParams 的 Fx 配置。"""
 
         reader.skip(1)
-        fx_count = self._read_u8(reader, "BaseParams.fx_count")
+        fx_count = reader.u8()
         if fx_count > 0:
             reader.skip(1 + fx_count * (7 if version <= 145 else 6))
 
         if version > 136:
             reader.skip(1)
-            fx_count = self._read_u8(reader, "BaseParams.extra_fx_count")
+            fx_count = reader.u8()
             if fx_count > 0:
                 reader.skip(6 * fx_count)
 
         if 89 < version <= 145:
             reader.skip(1)
 
-    def _skip_init_params(self, reader: BinaryReader) -> None:
+    def _skip_init_params(self, reader: _Cursor) -> None:
         """跳过 InitParams。"""
 
-        count_a = self._read_u8(reader, "BaseParams.init_count_a")
+        count_a = reader.u8()
         reader.skip(5 * count_a)
-        count_b = self._read_u8(reader, "BaseParams.init_count_b")
+        count_b = reader.u8()
         reader.skip(9 * count_b)
 
-    def _skip_pos_params(self, reader: BinaryReader, version: int) -> None:
+    def _skip_pos_params(self, reader: _Cursor, version: int) -> None:
         """跳过 PosParams。"""
 
-        pos_bits = self._read_u8(reader, "BaseParams.pos_bits")
+        pos_bits = reader.u8()
         has_pos = bool(pos_bits & 0x01)
-        has_3d = bool(pos_bits & 0x02)
-        has_automation = bool((pos_bits >> 5) & 0x03)
-
-        if has_pos and has_3d:
-            reader.skip(1)
+        has_3d = bool(pos_bits & (0x10 if version == 125 else 0x02))
+        if not (has_pos and has_3d):
+            return
+        flags = reader.u8()
+        if version == 125:
+            reader.skip(4)  # uAttenuationID
+            has_automation = not (flags & 0x10)
+        else:
+            has_automation = bool((pos_bits >> 5) & 0x03)
 
         if has_automation:
             reader.skip(5)
-            count_a = self._read_u32(reader, "BaseParams.pos_count_a")
+            count_a = reader.u32()
             reader.skip(16 * count_a)
-            count_b = self._read_u32(reader, "BaseParams.pos_count_b")
+            count_b = reader.u32()
             reader.skip((16 if version <= 0x59 else 20) * count_b)
 
-    def _skip_aux(self, reader: BinaryReader, version: int) -> None:
+    def _skip_aux(self, reader: _Cursor, version: int) -> None:
         """跳过 Aux 配置。"""
 
-        flags = self._read_u8(reader, "BaseParams.aux_flags")
+        flags = reader.u8()
         if (flags >> 3) & 0x01:
             reader.skip(16)
         if version > 135:
             reader.skip(4)
 
-    def _skip_state_groups(self, reader: BinaryReader) -> None:
+    def _skip_state_groups(self, reader: _Cursor) -> None:
         """跳过 StateGroups。"""
 
         reader.skip(6)
-        count_a = self._read_u8(reader, "BaseParams.state_count_a")
+        count_a = reader.u8()
         reader.skip(3 * count_a)
-        count_b = self._read_u8(reader, "BaseParams.state_count_b")
+        count_b = reader.u8()
 
         for _ in range(count_b):
             reader.skip(5)
-            inner_count = self._read_u8(reader, "BaseParams.state_inner_count")
+            inner_count = reader.u8()
             reader.skip(8 * inner_count)
 
-    def _skip_rtpc(self, reader: BinaryReader, version: int) -> None:
+    def _skip_rtpc(self, reader: _Cursor, version: int) -> None:
         """跳过 RTPC。"""
 
-        rtpc_count = self._read_u16(reader, "BaseParams.rtpc_count")
+        rtpc_count = reader.u16()
         header_skip = 13 if version <= 89 else 12
 
         for _ in range(rtpc_count):
             reader.skip(header_skip)
-            point_count = self._read_u16(reader, "BaseParams.rtpc_point_count")
+            point_count = reader.u16()
             reader.skip(12 * point_count)
 
-    def _read_u32_list(self, reader: BinaryReader, field_name: str) -> list[int]:
+    def _read_u32_list(self, reader: _Cursor, field_name: str) -> list[int]:
         """读取以 count 开头的 u32 列表。"""
 
-        count = self._read_u32(reader, f"{field_name}.count")
-        if count == 0:
-            return []
-
-        values = reader.customize(f"<{count}I", False)
-        if values is None:
-            raise NativeHIRCError(f"读取 {field_name} 失败")
-        return list(values)
-
-    def _read_u8(self, reader: BinaryReader, field_name: str) -> int:
-        """读取 u8 并确保非空。"""
-
-        value = reader.customize("<B")
-        if value is None:
-            raise NativeHIRCError(f"读取 {field_name} 失败")
-        return int(value)
-
-    def _read_u16(self, reader: BinaryReader, field_name: str) -> int:
-        """读取 u16 并确保非空。"""
-
-        value = reader.customize("<H")
-        if value is None:
-            raise NativeHIRCError(f"读取 {field_name} 失败")
-        return int(value)
-
-    def _read_u32(self, reader: BinaryReader, field_name: str) -> int:
-        """读取 u32 并确保非空。"""
-
-        value = reader.customize("<I")
-        if value is None:
-            raise NativeHIRCError(f"读取 {field_name} 失败")
-        return int(value)
+        count = reader.u32()
+        if count > reader.remaining // 4:
+            raise NativeHIRCError(f"{field_name} 数量越界")
+        offset = reader.advance(count * 4)
+        return list(struct.unpack_from(f"<{count}I", reader.data, offset))

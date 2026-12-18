@@ -95,77 +95,17 @@ EVENTS_SIGNATURE = 0x12D8E384                # 事件字段
 VOICE_OVER_SIGNATURE = 0x3B13AA4B            # 语音覆盖字段
 ```
 
-## 解析逻辑
+## 解析范围
 
-### 文件类型检测
-解析器首先检测文件类型：
-```python
-def _read(self):
-    # 1. 验证文件头
-    file_header = self._data.customize('<4s')
-    if file_header != HEADER_SIGNATURE:
-        raise ValueError('无效的文件头')
-    
-    # 2. 检测是否为皮肤文件
-    skin_audio_pos = self._find_structure(SKIN_AUDIO_PROPERTIES)
-    if skin_audio_pos != -1:
-        self.is_skin = True
-        # 处理主题音乐
-        self._process_theme_music()
-```
+解析器一次读取来源，按 PROP 的依赖表、类型表和每条记录的长度限制搜索范围。对皮肤音频属性、银行单元、路径、事件和音乐分别检查子区间、字段类型、计数和字符串长度。交互音乐可出现在皮肤音频属性之外。保留重复事件、原文、分类和顺序。
 
-### 银行单元处理
-解析BANK_UNITS结构：
-```python
-def _process_bank_units(self) -> List[EventData]:
-    # 读取单元数量
-    unit_count = self._data.customize('<I')
-    
-    events = []
-    for i in range(unit_count):
-        # 读取每个银行单元
-        category = None
-        bank_paths = []
-        unit_events = []
-        
-        # 处理元素
-        for element_mark in elements:
-            if element_mark == EVENTS_SIGNATURE:
-                # 读取事件列表
-                for event_name in event_names:
-                    hash_value = str_fnv_32(event_name)
-                    unit_events.append(StringHash(event_name, hash_value))
-```
-
-### 音乐数据处理
-非皮肤文件可能包含音乐数据：
-```python
-def _process_music_data(self) -> Optional[MusicData]:
-    music_data = MusicData()
-    field_count = self._data.customize('<H')
-    
-    # 字段映射
-    field_mapping = {
-        VICTORY_MUSIC_ID: 'victory_music_id',
-        DEFEAT_MUSIC_ID: 'defeat_music_id',
-        # ... 其他字段
-    }
-    
-    # 解析每个字段
-    for i in range(field_count):
-        field_mark = self._data.customize('<I')
-        value = self._data.string()
-        
-        attr_name = field_mapping.get(field_mark)
-        if attr_name:
-            setattr(music_data, attr_name, value)
-```
+未知 BANK_UNIT 字段会中止本单元。只有已经取得可靠的单元末尾时，容错模式才会继续下一个单元。外层结构无法定位后续内容时停止相应区间。此接口只解释音频声明，不校验其他游戏逻辑的全部字段。
 
 ## 使用方法
 
 ### 基础解析
 ```python
-from league_tools.formats.bin import BIN
+from league_tools import BIN
 
 # 解析BIN文件
 bin_file = BIN('annie_base.bin')
@@ -274,55 +214,20 @@ for audio_group in bin_file.data:
 
 ## 错误处理
 
-### 常见异常
-```python
-try:
-    bin_file = BIN('invalid_file.bin')
-except FileNotFoundError:
-    print("文件未找到")
-except ValueError as e:
-    print(f"文件格式错误: {e}")
-except Exception as e:
-    print(f"解析失败: {e}")
-```
+默认严格，格式问题抛出来自 league_tools.formats.bin.parser 的 BINFormatError（ValueError 子类）。异常的 diagnostic 和容错模式的 diagnostics 使用相同的位置、来源和原因。文件系统错误直接传播。
 
-### 容错处理
-```python
-# 部分解析失败时的处理
-bin_file = BIN('problematic_file.bin')
+~~~python
+from league_tools import BIN
 
-# 检查解析结果
-if not bin_file.data:
-    print("未找到任何音频组数据")
+parsed = BIN(stream, source=bin_path, strict=False)
+if parsed.complete:
+    print("音频组数", len(parsed.data))
 else:
-    # 检查每个组的完整性
-    for i, audio_group in enumerate(bin_file.data):
-        if not audio_group.bank_units:
-            print(f"音频组 {i+1} 没有银行单元")
-        else:
-            for j, bank_unit in enumerate(audio_group.bank_units):
-                if not bank_unit.events:
-                    print(f"银行单元 {j+1} 没有事件")
-```
+    for issue in parsed.diagnostics:
+        print(issue.source, issue.offset, issue.reason)
+~~~
 
-## 性能优化
-
-### 大文件处理
-```python
-# 对于大型BIN文件，可以启用调试日志来监控解析进度
-from loguru import logger
-
-logger.add("bin_parsing.log", level="DEBUG")
-bin_file = BIN('large_file.bin')
-```
-
-### 内存管理
-```python
-# 处理完成后清理资源
-bin_file = BIN('file.bin')
-# ... 处理数据 ...
-del bin_file  # 显式删除以释放内存
-```
+空的 data 可表示合法的无音频记录文件。容错时还须检查 complete。截断的单元不作为完整声明交付，之前已成功解析的单元仍可用。
 
 ## 扩展用法
 
@@ -375,4 +280,4 @@ BIN文件格式是英雄联盟音频系统的核心，通过解析BIN文件可�
 3. **提取音乐配置信息** - 获取胜利/失败音乐等配置
 4. **支持音频工具开发** - 为音频提取和分析工具提供数据基础
 
-该解析器具有良好的容错性和扩展性，能够处理各种版本的BIN文件格式。
+当前实机验证覆盖 16.22 的 PROP v3。其他版本和未识别音频布局仍需对应真实样本。

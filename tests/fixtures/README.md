@@ -15,7 +15,7 @@
 在 `tests/fixtures/external/valorant/` 准备：
 
 - `SB_Weapons_Base.bnk`：真实、未裁剪的原始 BNK。
-- `layer.xml`：官方 wwiser 输出，可保留完整单个 bank，或仅保留两个 Layer 和选定事件的完整子图。
+- `layer.xml` 仅供 tools/wwiser 的开发对照。常规专项只读取 BNK 和 JSON。
 - `layer-reference.json`：从官方 wwiser 输出核验的 `bank_sha256`、`layers`（父对象和子对象 ID）及 `event_to_file_ids`。
 
 已有真实样本使用 Wwise 145，两个事件为 `Play_Wp_Knife_Equip_1P` 和 `Play_Wp_Knife_Hit_Confirm`，分别对应 8、19 个文件媒体 ID。预期不能来自原生解析器自己的输出。

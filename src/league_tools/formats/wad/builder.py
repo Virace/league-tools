@@ -9,15 +9,21 @@
 
 import os
 import struct
+from contextlib import contextmanager
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Dict, Tuple, Union
 
 import xxhash
-import zstd
-from loguru import logger
+import logging
 
 from league_tools.core.binary import BinaryWriter
 from league_tools.utils.type_hints import StrPath
+
+from .codec import backend
+
+logger = logging.getLogger(__name__)
+
 
 WAD_MAGIC = b'RW'
 WAD_VERSION = (3, 4)
@@ -70,8 +76,24 @@ def compress_for_store(data: bytes, path_hint: str,
     if compression == 'raw':
         return data, TYPE_RAW
     if compression == 'zstd':
-        return zstd.compress(data), TYPE_ZSTD
+        return backend().compress(data), TYPE_ZSTD
     raise ValueError(f'不支持的压缩方式: {compression}')
+
+
+@contextmanager
+def atomic_writer(output: Path, *, replace=None):
+    """在目标目录独占创建临时文件，写入与关闭均成功才执行替换。"""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(dir=output.parent, prefix='.wad-', suffix='.tmp', delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            writer = BinaryWriter(stream)
+            yield writer
+        (replace or os.replace)(temporary, output)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 class WADBuilder:
@@ -122,14 +144,8 @@ class WADBuilder:
         写入到文件：先写同目录临时文件，成功后原子替换。
         """
         output = Path(output)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = output.with_name(output.name + '.tmp')
-        try:
-            with BinaryWriter(tmp_path) as writer:
-                self._build(writer)
-            os.replace(tmp_path, output)
-        finally:
-            tmp_path.unlink(missing_ok=True)
+        with atomic_writer(output) as writer:
+            self._build(writer)
         logger.debug(f'WAD已写入: {output}')
         return output
 

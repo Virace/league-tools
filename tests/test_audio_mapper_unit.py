@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 from league_tools.formats.bnk.section.HIRC import Action, Event, RanSeqCntr, Sound, SwitchCntr
-from league_tools.formats.bnk.wwiser import WwiserBank, WwiserHIRC
+from league_tools.formats.bnk.native_hirc import NativeBank, NativeHIRC
 from league_tools.tools.audio_mapper import AudioEventMapper, AudioMapping, MappingAnalyzer
 from league_tools.utils.hash import str_fnv_32
 
 
-def _build_hirc_graph() -> tuple[WwiserHIRC, str, str]:
-    hirc = WwiserHIRC(use_cache=False)
-    bank = WwiserBank(filename="unit_test_events.bnk")
+def _build_hirc_graph() -> tuple[NativeHIRC, str, str]:
+    hirc = NativeHIRC(use_cache=False)
+    bank = NativeBank(filename="unit_test_events.bnk")
 
     event_attack = "Play_vo_Test_Attack"
     event_move = "Play_vo_Test_Move"

@@ -23,7 +23,7 @@ uv run pytest -q
 
 - 真实链路测试依赖本地游戏目录（`Champions` 路径）。
 - 默认 `NativeHIRC` 路径不依赖 `wwiser.pyz`。
-- 只有在你需要 `WwiserHIRC`、XML 对照或 fixture 生成 XML 时，才需要可用的 `wwiser.pyz`（脚本支持自动下载，也可手工指定）。
+- 样本提取不产生 XML。独立导出和对照见 [tools/wwiser](../tools/wwiser/README.md)。
 
 目录约定（示例）：
 
@@ -42,7 +42,7 @@ VALORANT 的 Layer/Blend 真实文件专项测试直接使用已提取的本地 
 uv run pytest -q tests/test_valorant_hirc.py --require-valorant-fixtures
 ```
 
-测试覆盖真实 Layer 父子关系、两个刀具事件的媒体集合，以及旧 XML 缓存的重新解析。二进制文件、参考 XML 和生成清单均不纳入 Git 或发行包。
+原生测试核对真实 Layer 父子关系和两个刀具事件的媒体集合。
 
 ### 3.1 快速回归（每次改动后至少执行）
 
@@ -61,10 +61,12 @@ uv run pytest -q \
 说明：
 
 - 执行 `tests/test_audio_fixture_integrity.py` 时会自动生成完整链路报告：
-  - `tests/fixtures/external/full_chain_report.json`
+  - pytest 的 test_generate_full_chain_report 临时目录下的 full_chain_report.json
 - 同一次测试中多个英雄（例如 `--fixture-sample-size 2`）会写入同一个报告文件的 `champions` 数组。
 
 ### 3.3 完整链路测试（推荐，优先级最高）
+
+已有样本需保留时，把 --fixture-output 指向任务专用的新目录并传 --fixture-no-clean --fixture-keep-temp。提取与两个验收文件使用同一输出目录。英文客户端传 --fixture-locale en_US。已有低版本 .venv 时按 README 先设置独立的 UV_PROJECT_ENVIRONMENT。
 
 让 pytest 在会话启动前自动提取真实样本，然后执行联合测试：
 
@@ -134,10 +136,7 @@ uv run python scripts/extract_wad_fixtures.py \
 - `--game-root`：必填，`Champions` WAD 目录
 - `--output`：输出目录，默认 `tests/fixtures/external`
 - `--include-root-bin`：额外提取 `root.bin`
-- `--no-generate-xml`：不生成 XML
 - `--no-clean`：不清空输出目录
-- `--wwiser-path`：显式指定 `wwiser.pyz` 路径或目录
-- `--no-auto-download-wwiser`：禁用自动下载 wwiser
 - `--keep-temp`：保留中间临时目录
 
 ## 5. pytest 自动提取参数（`tests/conftest.py`）
@@ -150,10 +149,8 @@ uv run python scripts/extract_wad_fixtures.py \
 - `--fixture-skin`（也可用 `LEAGUE_TOOLS_FIXTURE_SKIN`）
 - `--fixture-sample-size`（也可用 `LEAGUE_TOOLS_FIXTURE_SAMPLE_SIZE`）
 - `--fixture-seed`（也可用 `LEAGUE_TOOLS_FIXTURE_SEED`）
-- `--fixture-no-xml`
 - `--fixture-include-root-bin`
 - `--fixture-no-clean`
-- `--fixture-no-auto-download-wwiser`
 
 ## 6. “完整链路已通过”的判定标准
 
@@ -163,7 +160,6 @@ uv run python scripts/extract_wad_fixtures.py \
 2. `tests/fixtures/external/manifest.json` 中每个英雄都满足：
    - `missing` 为空数组
    - 存在 `bin/sfx_audio_bnk/sfx_events_bnk/vo_audio_bnk/vo_events_bnk/vo_audio_wpk`
-   - `xml` 列表存在且包含 4 个文件
 3. 全量回归通过：`uv run pytest -q`
 
 ### 6.1 完整链路报告文件（关键核验）
@@ -171,7 +167,7 @@ uv run python scripts/extract_wad_fixtures.py \
 报告路径：
 
 ```text
-tests/fixtures/external/full_chain_report.json
+pytest 临时目录 / test_generate_full_chain_report* / full_chain_report.json
 ```
 
 报告包含：
@@ -199,7 +195,7 @@ uv run python - <<'PY'
 import json
 from pathlib import Path
 
-p = Path("tests/fixtures/external/full_chain_report.json")
+p = Path("请替换为本次 pytest 输出的 full_chain_report.json 路径")
 obj = json.loads(p.read_text(encoding="utf-8"))
 
 for c in obj.get("champions", []):
@@ -227,10 +223,9 @@ ok = True
 for c in obj.get("champions", []):
     files = c.get("files", {})
     miss = [k for k in required if not files.get(k)]
-    xml = files.get("xml", [])
-    if miss or c.get("missing") or not isinstance(xml, list) or len(xml) < 4:
+    if miss or c.get("missing"):
         ok = False
-    print(c.get("champion"), "missing_keys=", miss, "missing_field=", c.get("missing"), "xml_count=", len(xml) if isinstance(xml, list) else -1)
+    print(c.get("champion"), "missing_keys=", miss, "missing_field=", c.get("missing"))
 print("all_complete=", ok)
 PY
 ```
@@ -249,5 +244,4 @@ PY
   - 原因：未传参数且未设置 `LEAGUE_TOOLS_GAME_ROOT`
 - 日志出现大量 `[MISS]`
   - 含义：候选路径未命中，脚本会继续回退尝试；最终以 `manifest` 与 pytest 结果判定
-- `wwiser` 版本告警
-  - 当前为告警非阻断，但应关注 XML 结构漂移风险，建议与项目期望版本对齐
+- 核对工具版本时查看开发导出目录中的 JSON 摘要。
