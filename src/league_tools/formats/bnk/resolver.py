@@ -87,6 +87,21 @@ def referenced_ids(banks: Mapping[str, NativeBank], name: str, action_ids: Itera
     return _collect_media(banks, pending)
 
 
+def map_event_ids(banks: Mapping[str, NativeBank], hashes: Iterable[int]) -> Iterator[set[int] | None]:
+    """逐个哈希合并各来源事件的媒体，保留没有匹配的空行。"""
+    for key in hashes:
+        media = None
+        for name, bank in banks.items():
+            event = bank.events.get(key)
+            if event is not None:
+                ids = referenced_ids(banks, name, event.event_ids)
+                if media is None:
+                    media = ids
+                else:
+                    media.update(ids)
+        yield media
+
+
 def resolve_event(
     banks: Mapping[str, NativeBank], event_id: int, *, bank: str | None = None, play_only: bool = False
 ) -> EventResult:

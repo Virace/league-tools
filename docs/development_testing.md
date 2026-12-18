@@ -21,6 +21,45 @@ uv run pytest -q
 
 比较已安装 wheel 的处理速度与输出一致性，见[音频性能基准与 Rust 实验设计](audio_performance.md)。基准读取本机英文客户端的默认皮肤，不改变下文的样本验收要求。
 
+### 构建与验证原生加速包
+
+`uv build` 使用 Hatchling 构建通用 wheel 和 sdist。原生 wheel 使用同一份 Python 源码和 `native/Cargo.lock`。PR 检查与发布共用 [native-wheels.yml](../.github/workflows/native-wheels.yml)，每个架构在对应的运行器上构建一次，并用 CPython 3.10 和 3.15 分别安装、导入扩展和运行测试。
+
+| 平台 | 架构 | 构建方式 |
+| --- | --- | --- |
+| Windows | x64 | Rust MSVC |
+| Linux | x86_64、aarch64 | Maturin 和 Zig，manylinux2014（glibc 2.17+） |
+| macOS | Intel、Apple Silicon | 分别在 Intel 和 ARM64 主机上构建 |
+
+Windows 和 macOS 可在仓库根目录使用以下构建命令。
+
+```powershell
+cargo fmt --manifest-path native/Cargo.toml --check
+cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
+uv run --no-project --python 3.15 --with maturin==1.16.0 maturin build --locked --release --out dist
+```
+
+Linux 上将最后一条命令替换为以下命令。未覆盖 musl 的原生包，相关环境可使用通用 wheel。
+
+```bash
+uv run --no-project --python 3.15 --with 'maturin[zig]==1.16.0' --with 'ziglang==0.15.2' maturin build --locked --release --zig --compatibility manylinux2014 --out dist
+```
+
+maturin 会提醒默认构建后端是 Hatchling。显式调用 maturin 才生成带 `league_tools._native` 的平台 wheel。请从安装目录核对模块来源，避免把源码回退当成原生加速。以下 PowerShell 示例中，`$wheel` 指向本次构建的原生 wheel。
+
+```powershell
+foreach ($py in '3.10','3.15') {
+    uv run --no-project --python $py --with $wheel --with pytest --with tomli python -I -c "from league_tools._accelerator import native; print(native.__file__)"
+    if ($LASTEXITCODE) { throw '未加载原生模块' }
+    uv run --no-project --python $py --with $wheel --with pytest --with tomli python -I -m pytest -q tests
+    if ($LASTEXITCODE) { throw '安装包验证失败' }
+}
+```
+
+可编辑安装从 `src/league_tools` 导入。若该目录放有本地构建的 `_native.pyd`，需在改动 Rust 后重新构建并更新该文件。它不入库，通用包也不包含它。验证纯 Python 行为时，请从独立目录安装通用 wheel。
+
+真实样本基准 `scripts/benchmark_audio.py` 默认走可编辑图，添加 `--direct` 后走 `AudioEventMapper.map_banks`。两条路径均可带 `--verify` 核对相同的完整摘要，直接映射只在校验时额外读取对象图。输出的 `native` 字段记录扩展路径，纯 Python 为 `null`。
+
 ## 2. 约束与前置条件
 
 - 真实链路测试依赖本地游戏目录（`Champions` 路径）。

@@ -1,0 +1,76 @@
+name: Native wheels
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-latest
+            tag: win_amd64
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            tag: manylinux*x86_64
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            tag: manylinux*aarch64
+          - platform: macos-intel
+            runner: macos-15-intel
+            tag: macosx_*_x86_64
+          - platform: macos-arm64
+            runner: macos-15
+            tag: macosx_*_arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v8.2.0
+
+      - name: Build manylinux wheel for glibc 2.17+
+        if: runner.os == 'Linux'
+        run: >-
+          uv run --no-project --python 3.15
+          --with 'maturin[zig]==1.16.0' --with 'ziglang==0.15.2'
+          maturin build --locked --release --zig --compatibility manylinux2014 --out dist
+
+      - name: Build Windows or macOS wheel
+        if: runner.os != 'Linux'
+        run: uv run --no-project --python 3.15 --with maturin==1.16.0 maturin build --locked --release --out dist
+
+      - name: Test installed wheel on both Python versions
+        shell: bash
+        run: |
+          shopt -s nullglob
+          wheels=(dist/league_tools-*-cp310-abi3-${{ matrix.tag }}.whl)
+          if [[ ${#wheels[@]} != 1 ]]; then
+            echo "::error::Expected exactly one ${{ matrix.platform }} wheel"
+            exit 1
+          fi
+          for py in 3.10 3.15; do
+            uv run --no-project --python "$py" --with "./${wheels[0]}" --with pytest --with tomli python -I -c '
+          import sys
+          from league_tools._accelerator import native
+          print(sys.version, native.__file__)
+          import pytest
+          sys.exit(pytest.main(["-q", "tests"]))'
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-wheel-${{ matrix.platform }}
+          path: dist/league_tools-*-cp310-abi3-${{ matrix.tag }}.whl
+          if-no-files-found: error

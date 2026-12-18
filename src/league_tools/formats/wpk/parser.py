@@ -12,6 +12,7 @@
 import struct
 from typing import List
 
+from league_tools._accelerator import native
 from league_tools.core.integrity import Integrity
 from league_tools.core.section import MediaArchive, WemFile
 
@@ -104,9 +105,14 @@ class WPK(Integrity, MediaArchive):
                 self._report(12 + 4 * index, f"记录 #{index} 描述符偏移 {pos} 越界或重叠")
                 continue
             try:
-                records[index] = self._descriptor(pos, limit, prefix, table_end)
+                item, end = self._descriptor(pos, limit, prefix, table_end)
             except (ValueError, WPKFormatError) as exc:
                 self._report(pos, f"记录 #{index} {exc}")
+            else:
+                # 末项确定目录终点后，批量处理已缓存的前缀。回退时复用本次读取。
+                if native is not None and pos == last and self._read_prefix(offsets, prefix, item, end):
+                    return
+                records[index] = item, end
             limit = pos
         if records and not self.diagnostics:
             # 允许偏移表后补零对齐。少报一项时多出的偏移不能当成填充。
@@ -124,6 +130,22 @@ class WPK(Integrity, MediaArchive):
                 self._report(self.offsets[i], f"记录 #{i} {item.filename} 媒体越界或与目录重叠")
                 continue
             self.files.append(item)
+
+    def _read_prefix(self, table: bytes, prefix: bytes, last: WemFile, directory_end: int) -> bool:
+        """仅在目录和所有媒体边界均通过校验后写入 files。"""
+        if not prefix or not isinstance(prefix, bytes) or not isinstance(table, bytes):
+            return False
+        if last.offset < directory_end or last.offset + last.length > self._data.end:
+            return False
+        rows = native.wpk_prefix(table, prefix, directory_end, self._data.end)
+        if rows is None:
+            return False
+        if self.offsets[0] != 12 + len(table):
+            # 有对齐填充时，保持与逐条解析并检查填充后相同的流位置。
+            self._data.seek(self.offsets[0], 0)
+        self.files = [WemFile(*row) for row in rows]
+        self.files.append(last)
+        return True
 
     def _descriptor(self, pos: int, limit: int, prefix: bytes, base: int) -> tuple[WemFile, int]:
         """只在本记录的完整区间都已缓存时使用内存，仍以文件绝对偏移校验。"""

@@ -20,6 +20,7 @@ from typing import AnyStr, Callable, Dict, List, Optional, Union
 
 import xxhash
 
+from league_tools._accelerator import native
 from league_tools.core.section import Archive
 from league_tools.core.window import EntryWindow
 from league_tools.formats.wad.builder import (
@@ -112,12 +113,19 @@ class _V34Directory:
     @cached_property
     def ordered(self) -> bool:
         """首次按键查询时验证小端哈希顺序，纯遍历无需扫描两遍。"""
-        return sys.byteorder == "little" and all(map(le, self.keys, self.keys[1:]))
+        if sys.byteorder != "little":
+            return False
+        if native is not None and isinstance(self.data, bytes):
+            return native.wad_sorted(self.data)
+        return all(map(le, self.keys, self.keys[1:]))
 
     def find(self, key: int) -> tuple[WADSection, ...]:
         """二分定位所有同哈希记录，保留目录顺序。"""
-        start = bisect_left(self.keys, key)
-        stop = bisect_right(self.keys, key, start)
+        if native is not None and isinstance(self.data, bytes) and type(key) is int and 0 <= key < 1 << 64:
+            start, stop = native.wad_range(self.data, key)
+        else:
+            start = bisect_left(self.keys, key)
+            stop = bisect_right(self.keys, key, start)
         result = []
         for i in range(start, stop):
             entry = self.selected.get(i)

@@ -17,7 +17,7 @@ from types import ModuleType
 
 
 def _champion(
-    api: ModuleType, path: Path, times: Counter[str], verify: bool
+    api: ModuleType, path: Path, times: Counter[str], verify: bool, direct: bool = False
 ) -> str | None:
     """按包内已知路径加载一对 Bank，构建双向映射，再按 ID 读取第一条 WEM。"""
     name = path.name.removesuffix(".wad.client")
@@ -39,12 +39,16 @@ def _champion(
         loaded = perf_counter_ns()
         obj = api.BIN(data)
         parsed = perf_counter_ns()
-        graph = api.NativeHIRC.from_stream(BytesIO(sounds), name="sfx")
-        graph.add_bank(
-            api.NativeHIRC.from_stream(BytesIO(voices), name="vo").banks["vo"]
-        )
-        linked = perf_counter_ns()
-        mapping = api.AudioEventMapper(obj, graph).build_mapping()
+        if not direct or verify:
+            graph = api.NativeHIRC.from_stream(BytesIO(sounds), name="sfx")
+            graph.add_bank(
+                api.NativeHIRC.from_stream(BytesIO(voices), name="vo").banks["vo"]
+            )
+        if direct:
+            mapping = api.AudioEventMapper.map_banks(obj, {"sfx": sounds, "vo": voices})
+        else:
+            linked = perf_counter_ns()
+            mapping = api.AudioEventMapper(obj, graph).build_mapping()
         mapped = perf_counter_ns()
         with api.WPK(local.open_entry(wpk_entry)) as wpk:
             directory = perf_counter_ns()
@@ -70,8 +74,11 @@ def _champion(
     times["wad"] += indexed - start
     times["load"] += loaded - indexed
     times["bin"] += parsed - loaded
-    times["hirc"] += linked - parsed
-    times["mapping"] += mapped - linked
+    if direct:
+        times["map_banks"] += mapped - parsed
+    else:
+        times["hirc"] += linked - parsed
+        times["mapping"] += mapped - linked
     times["wpk"] += directory - mapped
     times["wem"] += read - directory
     return None
@@ -88,6 +95,11 @@ def main() -> None:
     )
     parser.add_argument(
         "--verify", action="store_true", help="输出校验摘要，跳过计时报告"
+    )
+    parser.add_argument(
+        "--direct",
+        action="store_true",
+        help="直接从两份 BNK 生成映射，校验时另读对象图",
     )
     args = parser.parse_args()
     site = args.site.resolve()
@@ -111,10 +123,12 @@ def main() -> None:
         "version": version("league-tools"),
         "module": api.__file__,
         "champions": len(paths),
+        "direct": args.direct,
+        "native": getattr(sys.modules.get("league_tools._native"), "__file__", None),
     }
     times: Counter[str] = Counter()
     start = perf_counter_ns()
-    results = [_champion(api, path, times, args.verify) for path in paths]
+    results = [_champion(api, path, times, args.verify, args.direct) for path in paths]
     times["total"] = perf_counter_ns() - start
     if args.verify:
         report["sha256"] = hashlib.sha256(json.dumps(results).encode()).hexdigest()
