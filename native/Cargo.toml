@@ -1,0 +1,17 @@
+[package]
+name = "league-tools-native"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "=0.29.0", features = ["abi3-py310"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

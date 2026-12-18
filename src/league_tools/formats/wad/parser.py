@@ -6,18 +6,23 @@ https://github.com/CommunityDragon/CDTB/blob/master/cdtb/wad.py
 """
 
 import gzip
+import logging
 import os
 import struct
+import sys
 import threading
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
+from operator import le
 from pathlib import Path
 from typing import AnyStr, Callable, Dict, List, Optional, Union
 
 import xxhash
-import logging
 
+from league_tools._accelerator import native
 from league_tools.core.section import Archive
+from league_tools.core.window import EntryWindow
 from league_tools.formats.wad.builder import (
     TYPE_RAW,
     V34_ENTRY_SIZE,
@@ -32,8 +37,6 @@ from league_tools.formats.wad.builder import (
 from league_tools.utils.type_hints import StrPath
 
 from .codec import backend
-from league_tools.core.window import EntryWindow
-
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +97,60 @@ class WADSection:
         self.subchunk_count = (self.type & 0xF0) >> 4
         self.type = self.type & 0xF
         self.path = None  # 文件路径，通过哈希表解析
+
+
+_V34_ROW = struct.Struct("<QIIIBBHQ")
+
+
+class _V34Directory:
+    """保留原始目录，按序号复用已交给调用方的条目。由 WAD 的读取锁保护。"""
+
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.selected: dict[int, WADSection] = {}
+        self.keys = memoryview(data).cast("Q")[:: V34_ENTRY_SIZE // 8]
+
+    @cached_property
+    def ordered(self) -> bool:
+        """首次按键查询时验证小端哈希顺序，纯遍历无需扫描两遍。"""
+        if sys.byteorder != "little":
+            return False
+        if native is not None and isinstance(self.data, bytes):
+            return native.wad_sorted(self.data)
+        return all(map(le, self.keys, self.keys[1:]))
+
+    def find(self, key: int) -> tuple[WADSection, ...]:
+        """二分定位所有同哈希记录，保留目录顺序。"""
+        if native is not None and isinstance(self.data, bytes) and type(key) is int and 0 <= key < 1 << 64:
+            start, stop = native.wad_range(self.data, key)
+        else:
+            start = bisect_left(self.keys, key)
+            stop = bisect_right(self.keys, key, start)
+        result = []
+        for i in range(start, stop):
+            entry = self.selected.get(i)
+            if entry is None:
+                h, offset, stored, size, kind, hi, lo, checksum = _V34_ROW.unpack_from(
+                    self.data, i * V34_ENTRY_SIZE
+                )
+                entry = WADSection(h, offset, stored, size, kind, False, (hi << 16) | lo, checksum)
+                entry._ordinal = i
+                self.selected[i] = entry
+            result.append(entry)
+        return tuple(result)
+
+    def materialize(self) -> list[WADSection]:
+        """显式访问 files 时仍返回普通列表。"""
+        # 常规全量遍历直接批量构建，仅在已有查询时才为选中的条目保留身份。
+        files = [
+            WADSection(key, offset, stored, size, kind, False, (hi << 16) | lo, checksum)
+            for key, offset, stored, size, kind, hi, lo, checksum in _V34_ROW.iter_unpack(self.data)
+        ]
+        for i, entry in enumerate(files):
+            entry._ordinal = i
+        for i, entry in self.selected.items():
+            files[i] = entry
+        return files
 
 
 class WadHeaderAnalyzer(Archive):
@@ -186,11 +243,10 @@ class WAD(WadHeaderAnalyzer):
         with self._read_lock:
             super().close()
 
-    def _read(self):
+    def _read(self) -> None:
         """读取目录，原位重建时使旧索引失效。"""
         self._source = getattr(self._data.buffer, "name", "<WAD>")
         # rebuild 原位替换后会重新初始化对象，旧目录索引不能继续使用。
-        self.__dict__.pop("_file_index", None)
         self.__dict__.pop("_entries", None)
         self.__dict__.pop("subchunk_toc", None)
         logger.debug("开始解析WAD文件结构")
@@ -205,17 +261,26 @@ class WAD(WadHeaderAnalyzer):
         if len(directory) != stride * self.file_count:
             raise EOFError("WAD 目录截断")
         if self.version[0] == 3 and self.version[1] > 3:
-            self.files = [
-                WADSection(key, offset, stored, size, kind, False, (hi << 16) | lo, checksum)
-                for key, offset, stored, size, kind, hi, lo, checksum in struct.iter_unpack("<QIIIBBHQ", directory)
-            ]
+            self._directory = _V34Directory(directory)
         else:
             fmt = "<QIIII" if self.version[0] == 1 else "<QIIIB?HQ"
             self.files = [WADSection(*row) for row in struct.iter_unpack(fmt, directory)]
+            for ordinal, entry in enumerate(self.files):
+                entry._ordinal = ordinal
 
-        for ordinal, entry in enumerate(self.files):
-            entry._ordinal = ordinal
-        logger.debug(f"WAD文件解析完成，共 {len(self.files)} 个文件条目")
+    @property
+    def files(self) -> list[WADSection]:
+        """完整目录。单条查询后再遍历时，已选中的条目仍是原对象。"""
+        if isinstance(self._directory, _V34Directory):
+            with self._read_lock:
+                if isinstance(self._directory, _V34Directory):
+                    self._directory = self._directory.materialize()
+        return self._directory
+
+    @files.setter
+    def files(self, files: list[WADSection]) -> None:
+        self._directory = files
+        self.__dict__.pop("_entries", None)
 
     @cached_property
     def _entries(self) -> dict[int, list[WADSection]]:
@@ -253,14 +318,17 @@ class WAD(WadHeaderAnalyzer):
         """
         return self.get_hash(path)
 
-    @cached_property
-    def _file_index(self):
-        """旧批量接口继续按最后一条匹配。"""
-        return {key: entries[-1] for key, entries in self._entries.items()}
-
     def find_entries(self, key: str | int) -> tuple[WADSection, ...]:
         """保留目录顺序和同哈希的所有来源。"""
-        return tuple(self._entries.get(self.get_hash(key) if isinstance(key, str) else key, ()))
+        path_hash = self.get_hash(key) if isinstance(key, str) else key
+        if isinstance(self._directory, _V34Directory):
+            with self._read_lock:
+                table = self._directory
+                if isinstance(table, _V34Directory):
+                    if table.ordered:
+                        return table.find(path_hash)
+                    self._directory = table.materialize()
+        return tuple(self._entries.get(path_hash, ()))
 
     def get_entry(self, key: str | int) -> WADSection:
         """按包内路径或整数哈希定位，缺失时抛出 KeyError。"""
@@ -271,11 +339,15 @@ class WAD(WadHeaderAnalyzer):
             raise ValueError(f"WAD 路径哈希不唯一 {key}")
         return entries[0]
 
-    def _validate_entry(self, entry: WADSection):
+    def _validate_entry(self, entry: WADSection) -> None:
         if self._data is None:
             raise ValueError("WAD 已关闭")
         i = entry._ordinal
-        if not 0 <= i < len(self.files) or self.files[i] is not entry:
+        if isinstance(self._directory, _V34Directory):
+            valid = self._directory.selected.get(i) is entry
+        else:
+            valid = 0 <= i < len(self._directory) and self._directory[i] is entry
+        if not valid:
             raise ValueError("WAD 条目不属于当前目录或已失效")
 
     def _read_at(self, offset: int, length: int, *, entry=None) -> bytes:
@@ -439,7 +511,7 @@ class WAD(WadHeaderAnalyzer):
             logger.debug(f"文件写入成功: {file_path}")
             return file_path
 
-    def extract(self, paths: List[StrPath], out_dir: Union[AnyStr, Callable] = "", raw=False) -> List:
+    def extract(self, paths: List[StrPath], out_dir: Union[AnyStr, Callable] = "", raw: bool = False) -> List:
         """复用目录索引，按输入路径顺序返回提取结果。
 
         Args:
@@ -460,11 +532,12 @@ class WAD(WadHeaderAnalyzer):
 
         logger.debug(f"开始提取 {len(paths)} 个文件")
         results = []
-        file_index = self._file_index
         for i, path in enumerate(paths):
             logger.debug(f"[{i + 1}/{len(paths)}] 提取文件: {path}")
             path_hash = self._get_hash_for_path(path)
-            matched_file = file_index.get(path_hash)
+            matches = self.find_entries(path_hash)
+            # 旧批量接口遇到同哈希时取最后一条。
+            matched_file = matches[-1] if matches else None
 
             if matched_file:
                 logger.debug(f"找到匹配文件: hash={path_hash:x}, 偏移={matched_file.offset}")
@@ -554,7 +627,7 @@ class WAD(WadHeaderAnalyzer):
                 path_hash = self.get_hash(key)
             else:
                 path_hash = key
-            matches = self._entries.get(path_hash)
+            matches = self.find_entries(path_hash)
             if not matches:
                 missing.append(key)
                 continue

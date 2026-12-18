@@ -12,8 +12,12 @@
 import struct
 from typing import List
 
+from league_tools._accelerator import native
 from league_tools.core.integrity import Integrity
 from league_tools.core.section import MediaArchive, WemFile
+
+# 偏移由文件提供，不能让一条离群记录引发整包预读。
+_MAX_DIRECTORY_BUFFER = 1024 * 1024
 
 
 class WPKError(Exception):
@@ -59,7 +63,7 @@ class WPK(Integrity, MediaArchive):
 
     format_error = WPKFormatError
 
-    def _read(self):
+    def _read(self) -> None:
         self.files = []
         self.offsets = ()
         self.version = self.file_count = None
@@ -85,18 +89,30 @@ class WPK(Integrity, MediaArchive):
                 self._report(8, "空目录后仍有数据")
             return
 
+        # 只预读到最后一个描述符的起点，其余按需读，避免把 WEM 正文也读进来。
+        order = sorted(range(self.file_count), key=self.offsets.__getitem__, reverse=True)
+        last = self.offsets[order[0]]
+        prefix = b""
+        if table_end < last <= self._data.end - 12 and last - table_end <= _MAX_DIRECTORY_BUFFER:
+            prefix = self._data.bytes(last - table_end)
+
         # 按物理顺序限制各描述符，最终按目录声明顺序返回，允许重复媒体 ID。
         records = {}
         limit = self._data.end
-        for index in sorted(range(self.file_count), key=self.offsets.__getitem__, reverse=True):
+        for index in order:
             pos = self.offsets[index]
             if not table_end <= pos <= limit - 12:
                 self._report(12 + 4 * index, f"记录 #{index} 描述符偏移 {pos} 越界或重叠")
                 continue
             try:
-                records[index] = self._descriptor(pos, limit)
+                item, end = self._descriptor(pos, limit, prefix, table_end)
             except (ValueError, WPKFormatError) as exc:
                 self._report(pos, f"记录 #{index} {exc}")
+            else:
+                # 末项确定目录终点后，批量处理已缓存的前缀。回退时复用本次读取。
+                if native is not None and pos == last and self._read_prefix(offsets, prefix, item, end):
+                    return
+                records[index] = item, end
             limit = pos
         if records and not self.diagnostics:
             # 允许偏移表后补零对齐。少报一项时多出的偏移不能当成填充。
@@ -115,16 +131,37 @@ class WPK(Integrity, MediaArchive):
                 continue
             self.files.append(item)
 
-    def _descriptor(self, pos, limit):
-        self._data.seek(pos, 0)
-        fields = self._data.customize("<III", False)
-        if not fields:
-            raise WPKFormatError("描述符截断")
-        offset, length, units = fields
+    def _read_prefix(self, table: bytes, prefix: bytes, last: WemFile, directory_end: int) -> bool:
+        """仅在目录和所有媒体边界均通过校验后写入 files。"""
+        if not prefix or not isinstance(prefix, bytes) or not isinstance(table, bytes):
+            return False
+        if last.offset < directory_end or last.offset + last.length > self._data.end:
+            return False
+        rows = native.wpk_prefix(table, prefix, directory_end, self._data.end)
+        if rows is None:
+            return False
+        if self.offsets[0] != 12 + len(table):
+            # 有对齐填充时，保持与逐条解析并检查填充后相同的流位置。
+            self._data.seek(self.offsets[0], 0)
+        self.files = [WemFile(*row) for row in rows]
+        self.files.append(last)
+        return True
+
+    def _descriptor(self, pos: int, limit: int, prefix: bytes, base: int) -> tuple[WemFile, int]:
+        """只在本记录的完整区间都已缓存时使用内存，仍以文件绝对偏移校验。"""
+        buffered = limit - base <= len(prefix)
+        if buffered:
+            offset, length, units = struct.unpack_from("<III", prefix, pos - base)
+        else:
+            self._data.seek(pos, 0)
+            fields = self._data.customize("<III", False)
+            if not fields:
+                raise WPKFormatError("描述符截断")
+            offset, length, units = fields
         end = pos + 12 + 2 * units
         if not units or end > limit:
             raise WPKFormatError("文件名为空或越界")
-        raw = self._data.bytes(2 * units)
+        raw = prefix[pos - base + 12 : end - base] if buffered else self._data.bytes(2 * units)
         if len(raw) != 2 * units:
             raise WPKFormatError("文件名截断")
         name = raw.decode("utf-16le")

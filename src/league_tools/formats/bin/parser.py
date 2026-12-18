@@ -3,6 +3,7 @@
 import logging
 import struct
 
+from league_tools._accelerator import native
 from league_tools.core.integrity import Integrity
 from league_tools.core.section import SectionNoId
 from league_tools.utils.hash import str_fnv_32
@@ -91,12 +92,29 @@ _THEME = struct.pack("<I", c.THEME_MUSIC)
 _MUSIC = struct.pack("<I", c.MUSIC)
 
 
-def _strings(reader, label):
+def _string_section(reader, label):
     reader.expect(b"\x80\x10", label)
-    values = reader.section(label)
+    return reader.section(label)
+
+
+def _read_strings(values, label):
     result = [values.string() for _ in range(values.u32())]
     values.finish(label)
     return result
+
+
+def _strings(reader, label):
+    return _read_strings(_string_section(reader, label), label)
+
+
+def _events(reader):
+    values = _string_section(reader, "EVENTS")
+    if native is not None and isinstance(values.data, bytes):
+        names = native.event_names(values.data, values.pos, values.end)
+        if names is not None:
+            return [StringHash(name, key) for name, key in names]
+    # 原始游标未移动，非 ASCII 名称与损坏记录沿用原解码和偏移诊断。
+    return [StringHash(name, str_fnv_32(name)) for name in _read_strings(values, "EVENTS")]
 
 
 def _unit(reader):
@@ -110,7 +128,7 @@ def _unit(reader):
         elif mark == c.BANK_PATH_SIGNATURE:
             paths.extend(_strings(reader, "BANK_PATH"))
         elif mark == c.EVENTS_SIGNATURE:
-            events.extend(StringHash(name, str_fnv_32(name)) for name in _strings(reader, "EVENTS"))
+            events.extend(_events(reader))
         elif mark in (c.VOICE_OVER_SIGNATURE, c.ASYNCHRONE_SIGNATURE):
             reader.expect(bytes([c.TYPE_BOOL]), "BOOL")
             if reader.u8() > 1:

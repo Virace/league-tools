@@ -3,6 +3,8 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
+import pytest
+
 from league_tools.formats.bnk.native_hirc import NativeHIRC
 from league_tools.tools.audio_mapper import AudioEventMapper
 from league_tools.utils.hash import str_fnv_32
@@ -198,15 +200,15 @@ def test_native_hirc_parses_minimal_graph(tmp_path: Path) -> None:
     assert bank.music_tracks[6005].file_ids == [92001, 0]
 
 
-def test_audio_event_mapper_supports_native_hirc(tmp_path: Path) -> None:
+@pytest.mark.parametrize("direct", [False, True], ids=["graph", "map_banks"])
+def test_audio_event_mapper_supports_native_hirc(tmp_path: Path, direct: bool) -> None:
     bnk_path = _write_test_bnk(tmp_path)
-    hirc = NativeHIRC.from_bnk(bnk_path, use_cache=False)
-
-    mapper = AudioEventMapper(
-        ["Play_vo_Test_Attack", "Play_vo_Test_Move", "Play_vo_Test_Unknown"],
-        hirc,
-    )
-    mapping = mapper.build_mapping()
+    names = ["Play_vo_Test_Attack", "Play_vo_Test_Move", "Play_vo_Test_Unknown"]
+    if direct:
+        mapping = AudioEventMapper.map_banks(names, {bnk_path.name: bnk_path.read_bytes()})
+    else:
+        hirc = NativeHIRC.from_bnk(bnk_path, use_cache=False)
+        mapping = AudioEventMapper(names, hirc).build_mapping()
 
     assert mapping.find_sounds_by_event_name("Play_vo_Test_Attack") == [90001, 91001, 91002]
     assert mapping.find_sounds_by_event_name("Play_vo_Test_Move") == [90002, 92001]

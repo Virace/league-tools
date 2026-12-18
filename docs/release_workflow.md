@@ -143,8 +143,8 @@ git push origin vX.Y.Z
 
 通过后动作：
 
-1. 在 CI 中构建 `dist/*`（`python -m build`）
-2. 通过 Trusted Publishing 上传到 PyPI
+1. 使用标签验证时记录的同一个提交构建通用 wheel、sdist 和 [5 个原生 wheel](development_testing.md#构建与验证原生加速包)。覆盖 Windows x64、Linux x86_64 和 ARM64、macOS Intel 和 Apple Silicon。每个 abi3 wheel 需在对应平台的 CPython 3.10 和 3.15 上通过安装验证和测试。
+2. 核对版本和 7 个文件后，通过 Trusted Publishing 上传到 PyPI。任一平台构建、安装或测试失败时停止上传。
 
 > 说明：本地与 CI 均使用原生 `uv`。
 

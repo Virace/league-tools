@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import struct
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from os import PathLike
 from pathlib import Path
 
+from league_tools._accelerator import native
 from league_tools.core.binary import BinaryReader
 from league_tools.formats.bnk.section.HIRC import (
     Action,
@@ -20,9 +23,16 @@ from league_tools.formats.bnk.section.HIRC import (
     Sound,
     SwitchCntr,
 )
+from league_tools.utils.type_hints import DataSource
 
 from .framing import read_hirc_125
-from .resolver import EventResult, resolve_event
+from .resolver import EventResult, map_event_ids, resolve_event
+
+# 与 HIRCType 的编号对应。未识别的对象只保留编号与类型。
+_NODE_CLASSES = (
+    None, None, Sound, Action, Event, RanSeqCntr, SwitchCntr, None, None,
+    LayerCntr, MusicSegmentCntr, MusicTrack, MusicSwitchCntr, MusicRandomCntr,
+)
 
 
 class NativeHIRCError(Exception):
@@ -146,10 +156,7 @@ class NativeHIRC:
     def from_stream(cls, stream, *, name: str) -> NativeHIRC:
         """借用可定位的完整 BNK 流。读取后不关闭流，图不再依赖来源。"""
         graph = cls()
-        bank = NativeBank(filename=name)
-        with BinaryReader(stream, close_source=False) as reader:
-            graph._parse_sections(reader, bank)
-        graph.add_bank(bank)
+        graph._read_bank(stream, NativeBank(filename=name))
         return graph
 
     def resolve_event(
@@ -172,19 +179,49 @@ class NativeHIRC:
         if not path.exists():
             raise NativeHIRCError(f"文件不存在: {path}")
 
-        bank = NativeBank(filename=path.name, path=str(path))
-        reader = BinaryReader(path)
-        try:
-            self._parse_sections(reader, bank)
-        finally:
-            reader.close()
+        self._read_bank(path, NativeBank(filename=path.name, path=str(path)))
 
+    def _read_bank(self, source: DataSource, bank: NativeBank, *, defer: bool = False):
+        """借用外部流。只有一次性批量映射可以延迟构造 Python 节点。"""
+        with BinaryReader(source, close_source=isinstance(source, (str, PathLike, bytes))) as reader:
+            handle = self._parse_sections(reader, bank)
+        if handle is not None and not defer:
+            native.project(handle, bank, _NODE_CLASSES)
         self.add_bank(bank)
+        return handle
 
-    def _parse_sections(self, reader: BinaryReader, bank: NativeBank) -> None:
-        """读取 BKHD/HIRC 区块。"""
+    @classmethod
+    def _map_sources(cls, sources: Mapping[str, DataSource], hashes: list[int]):
+        """临时图只在这里使用，不给公开的可编辑 Bank 保存快照。"""
+        graph = cls()
+        pending = []
+        for name, source in sources.items():
+            bank = NativeBank(filename=name)
+            handle = graph._read_bank(source, bank, defer=True)
+            if handle is not None:
+                pending.append((bank, handle))
+
+        if pending and len(pending) == len(graph.banks) and all(
+            type(key) is int and 0 <= key < 2**32 for key in hashes
+        ):
+            # 同一个事件可能在多个 BIN 分组出现，只求解一次，避免重复展开大量媒体。
+            keys = list(dict.fromkeys(hashes))
+            rows = native.map_events([handle for _, handle in pending], keys)
+            if len(keys) == len(hashes):
+                return rows
+            by_hash = dict(zip(keys, rows, strict=True))
+            return map(by_hash.__getitem__, hashes)
+
+        # 混合多段库、无 HIRC 的库或手工改写的哈希时，在同一张图上继续求解。
+        for bank, handle in pending:
+            native.project(handle, bank, _NODE_CLASSES)
+        return map_event_ids(graph.banks, hashes)
+
+    def _parse_sections(self, reader: BinaryReader, bank: NativeBank):
+        """读取 BKHD/HIRC。单段解码成功时返回原生图，其余情况直接填充 bank。"""
 
         seen = set()
+        handle = None
         while not reader.is_end():
             header = reader.customize("<4sI", False)
             if not header:
@@ -216,17 +253,31 @@ class NativeHIRC:
                     data = reader.bytes(size)
                     if len(data) != size:
                         raise NativeHIRCError("HIRC 截断")
+                if handle is not None:
+                    # 多段 HIRC 需要检查前段已出现的全部 ID，包括未知类型。
+                    seen.update(handle.ids())
+                    native.project(handle, bank, _NODE_CLASSES)
+                    handle = None
+                if native is not None and not seen and isinstance(data, bytes):
+                    try:
+                        handle = native.decode(data, bank.version, bank.bank_id, bank.bank_type)
+                    except ValueError:
+                        # 让原解析器报告出错的对象、字段与偏移。
+                        pass
+                    else:
+                        continue
                 self._parse_hirc_section(_Cursor(data), bank, seen)
             else:
                 reader.skip(size)
         if bank.version is None:
             raise NativeHIRCError("缺少 BKHD")
+        return handle
 
-    def _parse_hirc_section(self, reader, bank, seen):
+    def _parse_hirc_section(self, reader: _Cursor, bank: NativeBank, seen: set[int]) -> None:
+        """每个对象先校验声明范围与 ID，固定字段只在该范围内批量解包。"""
         count = reader.u32()
         for _ in range(count):
-            kind = reader.u8()
-            size = reader.u32()
+            kind, size = struct.unpack_from("<BI", reader.data, reader.advance(5))
             obj = reader.take(size)
             if size < 4:
                 raise NativeHIRCError("HIRC 对象缺少 ID")
@@ -235,7 +286,17 @@ class NativeHIRC:
                 raise NativeHIRCError(f"Bank 内对象 ID 重复 {identity}")
             seen.add(identity)
             try:
-                self._parse_hirc_object(kind, obj, bank, bank.version)
+                if kind == HIRCType.SOUND:
+                    # ID 后依次为插件 ID、流类型、源 ID。
+                    stream_type, source_id = struct.unpack_from("<8xBI", obj.data, obj.advance(13))
+                    bank.sounds[identity] = Sound(identity, source_id, stream_type)
+                elif kind == HIRCType.EVENT:
+                    count_actions = obj.data[obj.advance(5) + 4]
+                    start = obj.advance(4 * count_actions)
+                    ids = struct.unpack_from(f"<{count_actions}I", obj.data, start)
+                    bank.events[identity] = Event(identity, list(ids))
+                else:
+                    self._parse_hirc_object(kind, obj, bank, bank.version)
             except NativeHIRCError as exc:
                 raise NativeHIRCError(f"{bank.filename} 类型 {kind} 对象 {identity}: {exc}") from exc
         if reader.remaining:
@@ -243,36 +304,21 @@ class NativeHIRC:
 
     def _parse_hirc_object(
         self,
-        object_type: int,
+        hirc_type: int,
         reader: _Cursor,
         bank: NativeBank,
         version: int,
     ) -> None:
         """按对象类型分发解析。"""
 
-        if version == 125 and object_type not in (2, 3, 4, 5, 6):
+        if version == 125 and hirc_type not in (2, 3, 4, 5, 6):
             # 125 仅核实了普通事件、动作、声音、随机与切换容器。
-            bank.unknown_types[reader.u32()] = object_type
-            return
-        try:
-            hirc_type = HIRCType(object_type)
-        except ValueError:
-            bank.unknown_types[reader.u32()] = object_type
-            return
-
-        if hirc_type == HIRCType.EVENT:
-            event = self._parse_event(reader)
-            bank.events[event.object_id] = event
+            bank.unknown_types[reader.u32()] = hirc_type
             return
 
         if hirc_type == HIRCType.ACTION:
             action = self._parse_action(reader, version)
             bank.event_actions[action.object_id] = action
-            return
-
-        if hirc_type == HIRCType.SOUND:
-            sound = self._parse_sound(reader)
-            bank.sounds[sound.object_id] = sound
             return
 
         if hirc_type == HIRCType.RANDOM_CONTAINER:
@@ -308,25 +354,16 @@ class NativeHIRC:
         if hirc_type == HIRCType.MUSIC_TRACK:
             track = self._parse_music_track(reader)
             bank.music_tracks[track.object_id] = track
+            return
 
-    def _parse_event(self, reader: _Cursor) -> Event:
-        """解析 Event 对象。"""
-
-        object_id = reader.u32()
-        action_count = reader.u8()
-        action_ids = [reader.u32() for _ in range(action_count)]
-        return Event(object_id=object_id, event_ids=action_ids)
+        bank.unknown_types[reader.u32()] = hirc_type
 
     def _parse_action(self, reader: _Cursor, version: int) -> Action:
         """解析 Action 对象。"""
 
-        object_id = reader.u32()
-        scope = reader.u8()
-        action_type_code = reader.u8()
-        action_type = scope | (action_type_code << 8)
+        object_id, action_type, target_id = struct.unpack_from("<IHI", reader.data, reader.advance(10))
 
         if action_type in (0x1901, 0x1204):
-            target_id = reader.u32()
             reader.skip(1)
             count_a = reader.u8()
             reader.skip(5 * count_a)
@@ -356,9 +393,8 @@ class NativeHIRC:
                 target_state_id=second_id,
             )
 
-        target_id = reader.u32()
         bank_id = bank_type = None
-        if action_type_code == 4:
+        if action_type >> 8 == 4:
             reader.skip(1)
             self._skip_init_params(reader)
             reader.skip(1)
@@ -376,15 +412,6 @@ class NativeHIRC:
             bank_id=bank_id,
             bank_type=bank_type,
         )
-
-    def _parse_sound(self, reader: _Cursor) -> Sound:
-        """解析 Sound 对象。"""
-
-        object_id = reader.u32()
-        reader.skip(4)
-        stream_type = reader.u8()
-        source_id = reader.u32()
-        return Sound(object_id=object_id, source_id=source_id, stream_type=stream_type)
 
     def _parse_random_container(self, reader: _Cursor, version: int) -> RanSeqCntr:
         """解析 Random/Sequence Container。"""

@@ -16,12 +16,14 @@
 基于底层解析器构建的应用层工具。
 """
 
-from ..formats.bnk.resolver import resolve_event
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Dict, List, Mapping, Optional, Protocol, Set, Union
+from typing import Dict, List, Optional, Protocol, Set, Union
 
-from ..formats import BIN
+from ..formats import BIN, StringHash
+from ..formats.bnk.resolver import map_event_ids
 from ..utils.hash import str_fnv_32
+from ..utils.type_hints import DataSource
 
 
 class HIRCBankLike(Protocol):
@@ -326,42 +328,51 @@ class AudioEventMapper:
 
         :return: AudioMapping实例，包含完整的双向映射数据
         """
-        # 提取所有事件字符串
-        string_list = self._extract_event_strings()
+        events = self._event_strings(self.events_input)
+        rows = map_event_ids(self.hirc.banks, (event.hash for event in events))
+        return self._mapping(events, rows)
 
-        # 简表按事件名合并每个 Bank 自己可达的媒体，不跨库覆盖同名对象。
-        collected = {}
-        for event in string_list:
-            for name, bank in self.hirc.banks.items():
-                if event.hash in bank.events:
-                    result = resolve_event(self.hirc.banks, event.hash, bank=name)
-                    if result.referenced_ids:
-                        collected.setdefault(event.string, set()).update(result.referenced_ids)
-        return AudioMapping(forward_mapping={key: sorted(collected[key]) for key in sorted(collected)}, reverse_mapping={})
+    @classmethod
+    def map_banks(
+        cls, events_input: BIN | list[str], banks: Mapping[str, DataSource]
+    ) -> AudioMapping:
+        """按来源名称传入完整 BNK 的路径、字节或可定位流，直接生成双向映射。
 
-    def _extract_event_strings(self) -> List:
+        调用方的流保持打开，读取从头开始。需要编辑或查询对象时请用 NativeHIRC。
         """
-        从输入源中提取事件字符串
+        from ..formats.bnk.native_hirc import NativeHIRC
 
-        :return: StringHash对象列表
-        """
-        if isinstance(self.events_input, BIN):
-            # BIN文件模式：遍历所有AudioGroup和EventData提取事件
-            string_list = []
-            for bank in self.events_input.data:
-                for unit in bank.bank_units:
-                    string_list.extend(unit.events)
-            return string_list
-        else:
-            # 字符串数组模式：创建StringHash对象
-            from ..formats.bin.models import StringHash
+        events = cls._event_strings(events_input)
+        rows = NativeHIRC._map_sources(banks, [event.hash for event in events])
+        return cls._mapping(events, rows)
 
-            string_hashes = []
-            for event_name in self.events_input:
-                event_hash = str_fnv_32(event_name)
-                string_hash = StringHash(string=event_name, hash=event_hash)
-                string_hashes.append(string_hash)
-            return string_hashes
+    @staticmethod
+    def _event_strings(source: BIN | list[str]) -> list[StringHash]:
+        if isinstance(source, BIN):
+            return [
+                event
+                for group in source.data
+                for unit in group.bank_units
+                for event in unit.events
+            ]
+        return [StringHash(name, str_fnv_32(name)) for name in source]
+
+    @staticmethod
+    def _mapping(
+        events: list[StringHash], rows: Iterable[list[int] | set[int] | None]
+    ) -> AudioMapping:
+        # 每行已按哈希去重。同名的 BIN 声明仍可能具有不同的用户指定哈希。
+        collected: dict[str, list[int] | set[int]] = {}
+        for event, ids in zip(events, rows, strict=True):
+            if ids:
+                name = event.string
+                if name in collected:
+                    collected[name] = set(collected[name]).union(ids)
+                else:
+                    collected[name] = ids
+        return AudioMapping(
+            {key: list(collected[key]) for key in sorted(collected)}, {}
+        )
 
 
 class MappingAnalyzer:

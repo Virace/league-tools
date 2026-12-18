@@ -4,13 +4,11 @@
 
 音频事件映射是将 BIN 文件中的事件名称（如 `Play_vo_Aurora_Move1`）映射到 BNK/WPK 中具体音频文件 ID 的过程。这个映射通过 Wwise 的层级容器结构实现。
 
-默认推荐使用 `NativeHIRC` 作为 HIRC 来源：
+只生成双向映射时，调用 `AudioEventMapper.map_banks(events_input, banks)`。第一个参数接受已解析的 `BIN` 或事件名列表，第二个参数按来源名称组织完整 BNK，可以混用路径、字节和可定位的二进制流。读取从流开头开始，调用方负责关闭自己的流。不同 Bank 的相同对象 ID 分开处理，跨库 Play 只跟随唯一匹配的显式引用。返回的 `AudioMapping` 不依赖输入流或原生图。
 
-- 直接从 `events.bnk` 读取音频映射所需信息
-- 不依赖 `wwiser -> XML`
-- 更适合批量映射和真实样本分析
+已有可修改的图时，使用 `AudioEventMapper(events_input, hirc).build_mapping()`。每次都按当前图计算，追加 Bank 或修改动作后可重新调用。两种方式都合并同名事件可达的引用媒体，不展开仅用于结构归属的分支。单条事件的播放、诊断和消歧见[接口说明](native_audio_migration.md)。
 
-单条查询见[接口说明](native_audio_migration.md)。运行时只使用原生解析。
+对应的常见对象关系如下。
 
 - `Event -> Action -> Sound`
 - `Event -> Action -> RandomContainer / SwitchContainer -> Sound`

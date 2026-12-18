@@ -56,3 +56,6 @@ def test_valorant_layer_event_media_match_wwiser(
         AudioEventMapper(list(expected), hirc).build_mapping().forward_mapping
     )
     assert actual == expected
+    bank = next(iter(hirc.banks.values()))
+    direct = AudioEventMapper.map_banks(list(expected), {bank.filename: bank.path})
+    assert direct.forward_mapping == expected

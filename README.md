@@ -56,6 +56,8 @@ BIN、WPK 默认严格解析。显式使用 `strict=False` 时先检查 `complet
 pip install league-tools
 ```
 
+从 2.1.0 起，标准 CPython 3.10+ 在 Windows x64、Linux（glibc 2.17+，x86_64 和 ARM64）和 macOS（Intel 和 Apple Silicon）上可自动安装带 Rust 加速的 wheel。没有匹配的原生包时可使用通用 wheel，调用方式相同。安装时无需本地 Rust 工具链。详见[构建和验证说明](docs/development_testing.md#构建与验证原生加速包)。
+
 如需基于发布分支安装最新代码：
 
 ```bash
@@ -138,7 +140,18 @@ wad.rebuild(
 
 ## 音频映射建议
 
-默认工作流：
+只需要双向映射时，可以一次传入一个或多个事件库。值可以是路径、完整 BNK 字节或可定位流。
+
+```python
+from league_tools import AudioEventMapper, BIN
+
+mapping = AudioEventMapper.map_banks(
+    BIN("path/to/skin.bin"),
+    {"sfx": "path/to/sfx_events.bnk", "vo": "path/to/vo_events.bnk"},
+)
+```
+
+需要查看或修改对象、反复查询事件时，保留 `NativeHIRC` 图。
 
 ```python
 from league_tools import AudioEventMapper, BIN, NativeHIRC
