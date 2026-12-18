@@ -48,7 +48,7 @@ BIN、WPK 默认严格解析。显式使用 `strict=False` 时先检查 `complet
 
 现支持 Layer/Blend 容器（HIRC 9）的子对象映射，已用 Wwise 145 的真实 VALORANT BNK 与官方 wwiser 对照验证。测试代码和本地样本准备说明见 [样本目录说明](tests/fixtures/README.md)。
 
-本地开发版已移除运行时 XML 接口。主仓请看[事件与媒体接口迁移](docs/native_audio_migration.md)，格式核对使用[开发对照工具](tools/wwiser/README.md)。已发布的 1.2.2 不包含这些新入口。
+从 2.0.0 起，发行包移除了 `WwiserHIRC`、`WwiserManager` 和运行时 XML 接口。依赖旧接口的项目可先限定 `league-tools<2`，再按[事件与媒体接口迁移](docs/native_audio_migration.md)切换到原生解析。需要与 XML 核对时使用[开发对照工具](tools/wwiser/README.md)。
 
 ## 安装
 
