@@ -15,6 +15,9 @@ from typing import List
 from league_tools.core.integrity import Integrity
 from league_tools.core.section import MediaArchive, WemFile
 
+# 偏移由文件提供，不能让一条离群记录引发整包预读。
+_MAX_DIRECTORY_BUFFER = 1024 * 1024
+
 
 class WPKError(Exception):
     """WPK文件解析错误的基类"""
@@ -59,7 +62,7 @@ class WPK(Integrity, MediaArchive):
 
     format_error = WPKFormatError
 
-    def _read(self):
+    def _read(self) -> None:
         self.files = []
         self.offsets = ()
         self.version = self.file_count = None
@@ -85,16 +88,23 @@ class WPK(Integrity, MediaArchive):
                 self._report(8, "空目录后仍有数据")
             return
 
+        # 只预读到最后一个描述符的起点，其余按需读，避免把 WEM 正文也读进来。
+        order = sorted(range(self.file_count), key=self.offsets.__getitem__, reverse=True)
+        last = self.offsets[order[0]]
+        prefix = b""
+        if table_end < last <= self._data.end - 12 and last - table_end <= _MAX_DIRECTORY_BUFFER:
+            prefix = self._data.bytes(last - table_end)
+
         # 按物理顺序限制各描述符，最终按目录声明顺序返回，允许重复媒体 ID。
         records = {}
         limit = self._data.end
-        for index in sorted(range(self.file_count), key=self.offsets.__getitem__, reverse=True):
+        for index in order:
             pos = self.offsets[index]
             if not table_end <= pos <= limit - 12:
                 self._report(12 + 4 * index, f"记录 #{index} 描述符偏移 {pos} 越界或重叠")
                 continue
             try:
-                records[index] = self._descriptor(pos, limit)
+                records[index] = self._descriptor(pos, limit, prefix, table_end)
             except (ValueError, WPKFormatError) as exc:
                 self._report(pos, f"记录 #{index} {exc}")
             limit = pos
@@ -115,16 +125,21 @@ class WPK(Integrity, MediaArchive):
                 continue
             self.files.append(item)
 
-    def _descriptor(self, pos, limit):
-        self._data.seek(pos, 0)
-        fields = self._data.customize("<III", False)
-        if not fields:
-            raise WPKFormatError("描述符截断")
-        offset, length, units = fields
+    def _descriptor(self, pos: int, limit: int, prefix: bytes, base: int) -> tuple[WemFile, int]:
+        """只在本记录的完整区间都已缓存时使用内存，仍以文件绝对偏移校验。"""
+        buffered = limit - base <= len(prefix)
+        if buffered:
+            offset, length, units = struct.unpack_from("<III", prefix, pos - base)
+        else:
+            self._data.seek(pos, 0)
+            fields = self._data.customize("<III", False)
+            if not fields:
+                raise WPKFormatError("描述符截断")
+            offset, length, units = fields
         end = pos + 12 + 2 * units
         if not units or end > limit:
             raise WPKFormatError("文件名为空或越界")
-        raw = self._data.bytes(2 * units)
+        raw = prefix[pos - base + 12 : end - base] if buffered else self._data.bytes(2 * units)
         if len(raw) != 2 * units:
             raise WPKFormatError("文件名截断")
         name = raw.decode("utf-16le")

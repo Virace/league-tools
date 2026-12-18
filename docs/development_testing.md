@@ -19,6 +19,8 @@ uv run pytest -q
 - 联合测试（基于真实提取样本）
 - 完整链路测试（`WAD -> BIN -> events.bnk/audio.bnk/WPK -> 事件映射 -> WEM`）
 
+比较已安装 wheel 的处理速度与输出一致性，见[音频性能基准与 Rust 实验设计](audio_performance.md)。基准读取本机英文客户端的默认皮肤，不改变下文的样本验收要求。
+
 ## 2. 约束与前置条件
 
 - 真实链路测试依赖本地游戏目录（`Champions` 路径）。

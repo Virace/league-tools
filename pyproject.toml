@@ -1,6 +1,6 @@
 [project]
 name = "league-tools"
-version = "2.0.0"
+version = "2.0.1"
 description = "WAD、BIN、BNK、WPK文件简单处理"
 authors = [{ name = "Virace", email = "Virace@aliyun.com" }]
 keywords = ["league", "wad", "bnk"]

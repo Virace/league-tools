@@ -16,11 +16,11 @@
 基于底层解析器构建的应用层工具。
 """
 
-from ..formats.bnk.resolver import resolve_event
 from dataclasses import dataclass
 from typing import Dict, List, Mapping, Optional, Protocol, Set, Union
 
 from ..formats import BIN
+from ..formats.bnk.resolver import referenced_ids
 from ..utils.hash import str_fnv_32
 
 
@@ -330,14 +330,21 @@ class AudioEventMapper:
         string_list = self._extract_event_strings()
 
         # 简表按事件名合并每个 Bank 自己可达的媒体，不跨库覆盖同名对象。
-        collected = {}
+        collected: dict[str, set[int]] = {}
+        banks = self.hirc.banks
         for event in string_list:
-            for name, bank in self.hirc.banks.items():
-                if event.hash in bank.events:
-                    result = resolve_event(self.hirc.banks, event.hash, bank=name)
-                    if result.referenced_ids:
-                        collected.setdefault(event.string, set()).update(result.referenced_ids)
-        return AudioMapping(forward_mapping={key: sorted(collected[key]) for key in sorted(collected)}, reverse_mapping={})
+            for name, bank in banks.items():
+                declaration = bank.events.get(event.hash)
+                if declaration is None:
+                    continue
+                ids = referenced_ids(banks, name, declaration.event_ids)
+                if ids:
+                    collected.setdefault(event.string, set()).update(ids)
+        # AudioMapping 统一排序媒体 ID 并构建反向索引。
+        return AudioMapping(
+            forward_mapping={key: list(collected[key]) for key in sorted(collected)},
+            reverse_mapping={},
+        )
 
     def _extract_event_strings(self) -> List:
         """

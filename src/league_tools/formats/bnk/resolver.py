@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .section.HIRC import Action
@@ -39,6 +39,23 @@ _CONTAINERS = (
     "music_switch_containers",
     "music_playlist_containers",
 )
+_STATE_ACTIONS = (0x1901, 0x1204)
+
+
+@dataclass(slots=True)
+class _Trace:
+    """详细事件查询才需要记录关系、结构归属和诊断。"""
+
+    edges: list[tuple[int, str, int]] = field(default_factory=list)
+    edge_banks: list[tuple[str, str | None]] = field(default_factory=list)
+    structural: set[int] = field(default_factory=set)
+    missing: set[int] = field(default_factory=set)
+    unsupported: set[int] = field(default_factory=set)
+    empty: set[int] = field(default_factory=set)
+
+    def link(self, parent: int, role: str, child: int, owner: str) -> None:
+        self.edges.append((parent, role, child))
+        self.edge_banks.append((owner, owner))
 
 
 def _target_banks(banks, name, action):
@@ -56,28 +73,38 @@ def _target_banks(banks, name, action):
     return tuple(key for key, item in banks.items() if matches(item))
 
 
+def referenced_ids(banks: Mapping[str, NativeBank], name: str, action_ids: Iterable[int]) -> set[int]:
+    """简表使用完整事件的动作目标，包括非播放动作，但不展开嵌套 PlayEvent。"""
+    pending = []
+    actions = banks[name].event_actions
+    for key in action_ids:
+        action = actions.get(key)
+        if action is None or action.action_type in _STATE_ACTIONS or not action.id_ext:
+            continue
+        targets = _target_banks(banks, name, action)
+        if len(targets) == 1:
+            pending.append((targets[0], action.id_ext, False))
+    return _collect_media(banks, pending)
+
+
 def resolve_event(
     banks: Mapping[str, NativeBank], event_id: int, *, bank: str | None = None, play_only: bool = False
 ) -> EventResult:
     """按原始 ID 求解一个事件。多个 Bank 同时声明时要求调用者消歧。"""
-    matches = tuple(
-        name for name, item in banks.items() if (bank is None or name == bank) and event_id in item.events
-    )
+    if bank is None:
+        matches = tuple(name for name, item in banks.items() if event_id in item.events)
+    else:
+        matches = (bank,) if bank in banks and event_id in banks[bank].events else ()
     if not matches:
         return EventResult(event_id, bank, "missing_event")
     if len(matches) > 1:
         return EventResult(event_id, bank, "ambiguous", sources=matches)
     name = matches[0]
     source = banks[name]
-    actions, edges, pending = [], [], []
-    missing, unsupported, empty = set(), set(), set()
-    media, structural = set(), set()
-    edge_banks, ambiguous = [], []
+    actions, pending, ambiguous = [], [], []
+    trace = _Trace()
+    missing, unsupported, empty = trace.missing, trace.unsupported, trace.empty
     sources = {name: None}
-
-    def link(parent: int, role: str, child: int, owner: str) -> None:
-        edges.append((parent, role, child))
-        edge_banks.append((owner, owner))
 
     def playback_actions() -> Iterator[tuple[int, int]]:
         """只沿同库 PlayEvent 展开嵌套事件，保留每条引用，区分回边与已完成的共享分支。"""
@@ -98,12 +125,12 @@ def resolve_event(
                 continue
             if action.action_type != 0x2103:
                 continue
-            link(parent, "action", key, name)
+            trace.link(parent, "action", key, name)
             target = action.id_ext
             if source.version not in (134, 145) or not target:
                 unsupported.add(key)
                 continue
-            link(key, "event", target, name)
+            trace.link(key, "event", target, name)
             if target in active:
                 unsupported.add(key)
             elif target not in source.events:
@@ -117,19 +144,19 @@ def resolve_event(
     )
     for parent, key in action_ids:
         action = source.event_actions.get(key)
-        link(parent, "action", key, name)
+        trace.link(parent, "action", key, name)
         if action is None:
             missing.add(key)
             continue
         actions.append(action)
         if action.action_type >> 8 != 4:
             unsupported.add(key)
-        if action.action_type in (0x1901, 0x1204):
+        if action.action_type in _STATE_ACTIONS:
             continue
         if action.id_ext:
             targets = _target_banks(banks, name, action)
-            edges.append((key, "target", action.id_ext))
-            edge_banks.append((name, targets[0] if len(targets) == 1 else None))
+            trace.edges.append((key, "target", action.id_ext))
+            trace.edge_banks.append((name, targets[0] if len(targets) == 1 else None))
             if not targets:
                 missing.add(action.id_ext)
             elif len(targets) > 1:
@@ -140,54 +167,7 @@ def resolve_event(
         else:
             empty.add(key)
 
-    # 记录所有边，只展开同一对象的两种上下文各一次，限制循环和共享子图的开销。
-    visited = set()
-    while pending:
-        item = pending.pop()
-        if item in visited:
-            continue
-        visited.add(item)
-        owner, key, indirect = item
-        source = banks[owner]
-        sound = source.sounds.get(key)
-        track = getattr(source, "music_tracks", {}).get(key)
-        if sound is not None or track is not None:
-            ids = (sound.source_id,) if sound is not None else track.file_ids
-            for number in ids:
-                if number:
-                    (structural if indirect else media).add(number)
-                    link(key, "media", number, owner)
-            if not indirect and not any(ids):
-                empty.add(key)
-            continue
-
-        containers = (getattr(source, group, {}) for group in _CONTAINERS)
-        obj = next((group[key] for group in containers if key in group), None)
-        if obj is None:
-            if not indirect:
-                (unsupported if key in getattr(source, "unknown_types", {}) else missing).add(key)
-            continue
-        children = obj.child_ids
-        targets = getattr(obj, "playback_ids", children)
-        if targets is None:
-            if not indirect:
-                unsupported.add(key)
-            # 仅有 Children 的历史投影仍可通过旧版简表查阅。
-            targets = children
-        if not targets and not indirect:
-            empty.add(key)
-        if targets is not children:
-            selected = set(targets)
-            for child in children:
-                link(key, "child", child, owner)
-                if child not in selected:
-                    pending.append((owner, child, True))
-            for transition in obj.transition_ids:
-                link(key, "transition", transition, owner)
-        for target in targets:
-            link(key, "child" if targets is children else "playback", target, owner)
-            pending.append((owner, target, indirect))
-
+    media = _collect_media(banks, pending, trace)
     referenced = tuple(sorted(media))
     all_play = all(a.action_type >> 8 == 4 for a in actions)
     if not all_play:
@@ -205,12 +185,70 @@ def resolve_event(
         tuple(actions),
         referenced if all_play else (),
         referenced,
-        tuple(sorted(structural - media)),
+        tuple(sorted(trace.structural - media)),
         tuple(sorted(missing)),
         tuple(sorted(unsupported)),
         tuple(sorted(empty)),
-        tuple(edges),
+        tuple(trace.edges),
         tuple(sources),
-        tuple(edge_banks),
+        tuple(trace.edge_banks),
         tuple(ambiguous),
     )
+
+
+def _collect_media(
+    banks: Mapping[str, NativeBank], pending: list[tuple[str, int, bool]], trace: _Trace | None = None
+) -> set[int]:
+    """共享播放分支的遍历规则。仅详细查询展开结构分支，分别去重以处理环与共享子图。"""
+    media = set()
+    visited = set()
+    while pending:
+        item = pending.pop()
+        if item in visited:
+            continue
+        visited.add(item)
+        owner, key, indirect = item
+        source = banks[owner]
+        sound = source.sounds.get(key)
+        track = None if sound is not None else getattr(source, "music_tracks", {}).get(key)
+        if sound is not None or track is not None:
+            ids = (sound.source_id,) if sound is not None else track.file_ids
+            for number in ids:
+                if number:
+                    (trace.structural if trace is not None and indirect else media).add(number)
+                    if trace is not None:
+                        trace.link(key, "media", number, owner)
+            if trace is not None and not indirect and not any(ids):
+                trace.empty.add(key)
+            continue
+
+        for group in _CONTAINERS:
+            obj = getattr(source, group, {}).get(key)
+            if obj is not None:
+                break
+        else:
+            if trace is not None and not indirect:
+                (trace.unsupported if key in getattr(source, "unknown_types", {}) else trace.missing).add(key)
+            continue
+        children = obj.child_ids
+        targets = getattr(obj, "playback_ids", children)
+        if targets is None:
+            if trace is not None and not indirect:
+                trace.unsupported.add(key)
+            # 仅有 Children 的历史投影仍可通过旧版简表查阅。
+            targets = children
+        if trace is not None and not targets and not indirect:
+            trace.empty.add(key)
+        if trace is not None and targets is not children:
+            selected = set(targets)
+            for child in children:
+                trace.link(key, "child", child, owner)
+                if child not in selected:
+                    pending.append((owner, child, True))
+            for transition in obj.transition_ids:
+                trace.link(key, "transition", transition, owner)
+        for target in targets:
+            if trace is not None:
+                trace.link(key, "child" if targets is children else "playback", target, owner)
+            pending.append((owner, target, indirect))
+    return media
