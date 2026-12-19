@@ -1,188 +1,47 @@
-# 维护阶段开发、切换与发布流程（test -> package）
+# 从 test 到 package 发布 league-tools
 
-本文用于当前维护阶段的固定流程，采用双分支模型：
+日常开发和回归使用 `test`。默认分支 `package` 通过 PR 接收待发布的变更。发布 GitHub Release 后，[发布工作流](../.github/workflows/python-publish.yml) 会构建并上传到 PyPI。
 
-- `test`：开发与回归分支
-- `package`：发布分支
+## 发布前验证
 
-`main`、`release/*` 等分支可保留历史用途，但不再作为日常流程必经路径。
+在 `test` 核对版本和变更范围，确认 `pyproject.toml` 与 `uv.lock` 一致。检查 GitHub 标签和 PyPI，避免重复发布已有版本。
 
-## 1. 流程总览
-
-1. 在 `test` 完成开发、回归测试、版本号确认
-2. 将 `test` 合并到 `package`
-3. 基于 `package` 创建 `tag + GitHub Release`
-4. GitHub Actions 自动校验并通过 Trusted Publishing 上传到 PyPI
-
-## 2. 分支职责
-
-- `test`
-  - 日常开发、缺陷修复、测试验证
-  - 允许频繁提交
-- `package`
-  - 仅接收待发布代码
-  - 不直接做功能开发
-  - 仅在发布前由 `test` 合并而来
-
-## 3. 日常开发流程（test）
-
-### 3.1 切入分支与同步
-
-```bash
-git switch test
-git pull --ff-only origin test
-```
-
-### 3.2 开发与验证
-
-```bash
-uv run pytest -q
-```
-
-涉及真实样本链路时，按 `docs/development_testing.md` 执行完整链路测试。
-
-### 3.3 提交
-
-```bash
-git add <files>
-git commit -m "fix(scope): 修复xxxx"
-git push origin test
-```
-
-## 4. 分支切换规范
-
-切换前固定检查：
-
-```bash
-git status --short
+```sh
+git status --short --branch
 git diff --cached --name-only
-```
-
-切换与同步：
-
-```bash
-git switch test
-git switch package
-git pull --ff-only origin <branch>
-```
-
-## 5. 标准发布流程（package）
-
-### 5.1 发布前检查（在 test）
-
-```bash
-git switch test
-git pull --ff-only origin test
-git status --short
-git diff --cached --name-only
-git fetch --all --prune
+git fetch origin package test --tags
+uv lock --check
 uv run pytest -q
+uv build
 ```
 
-检查版本号（必须是正式要发布的版本）：
+含原生加速变更时，按[开发测试说明](development_testing.md#构建与验证原生加速包)安装并检查原生 wheel 和通用 wheel。默认配置下运行测试，另用独立进程验证强制后端。真实样本只在具备对应文件的环境中验证。
 
-```bash
-rg -n '^version = ' pyproject.toml
+## 通过 PR 合并到 package
+
+1. 对照 `origin/package` 检查待发布的文件和提交。此前若采用压缩合并，两个分支可能内容相同而提交历史不同。用 `git diff origin/package test` 检查实际差异。
+2. 从最新 `origin/package` 创建发布分支，例如 `build/league-tools-X.Y.Z`。按顺序挑选本轮提交，保留发布分支上已有的维护更新。检查 `git diff --stat origin/package...HEAD`，确认没有重复引入历史版本或遗漏本轮文件。
+3. 推送发布分支并向 `package` 创建 PR。核对变更文件、评论和 [Package CI](../.github/workflows/package-ci.yml)。检查包括两个 Python 版本的通用构建和五个平台的原生 wheel。解决冲突或失败后，重新检查最新提交。
+4. 获准后压缩合并，记录合并提交。重新获取 `origin/package`，核对合并结果、版本号和提交内容。若合并期间分支前进，先确定实际待发布的提交，避免误标其他变更。
+
+## 创建标签和 GitHub Release
+
+将下列占位符替换为正式版本和已核对的合并提交。标签去掉 `v` 后须与项目版本完全一致。
+
+```sh
+git tag -a vX.Y.Z <合并提交> -m "vX.Y.Z"
+git push origin refs/tags/vX.Y.Z
+gh release create vX.Y.Z --verify-tag --target package --title vX.Y.Z --notes-file <发布说明文件>
 ```
 
-### 5.2 合并 test 到 package
+推送标签后，发布 GitHub Release 才会触发自动上传。工作流检查 `release.target_commitish` 为 `package`，校验标签版本，再从同一提交构建全部产物。
 
-优先走常规合并：
+## 核对发布结果
 
-```bash
-git switch package
-git pull --ff-only origin package
-git merge --no-ff test -m "merge(release): test -> package"
-git push origin package
-```
+- [原生构建](../.github/workflows/native-wheels.yml) 覆盖 Windows x64、Linux x86_64 和 ARM64、macOS Intel 和 Apple Silicon。每个 abi3 wheel 都在目标平台的 CPython 3.10 和 3.15 上隔离安装、加载扩展并运行测试。
+- 所有构建成功后，工作流核对 5 个原生 wheel、1 个通用 wheel 和 1 个 sdist。PyPI 的 Trusted Publisher 使用仓库 `Virace/league-tools`、工作流 `python-publish.yml` 和环境 `pypi`，无需在仓库保存上传令牌。
+- 核对 GitHub Release、标签提交和 PyPI 的 7 个文件。从公开索引隔离安装指定版本，检查版本、模块来源和真实调用结果。完成后回到本地 `test`，核对与发布版本的差异。
 
-若出现分支异常（历史分叉、冲突复杂、无法快速确认）：
+## 发布失败时
 
-1. 先备份当前远端 `package`
-2. 再强制将 `test` 覆盖到 `package`
-
-```bash
-git fetch --all --prune
-OLD_PACKAGE_SHA="$(git rev-parse --short origin/package)"
-
-# 1) 备份旧 package
-git branch "backup/package-pre-${OLD_PACKAGE_SHA}" origin/package
-git push origin "backup/package-pre-${OLD_PACKAGE_SHA}"
-
-# 2) 强制覆盖 package（以 test 为准）
-git push --force-with-lease=package:${OLD_PACKAGE_SHA} origin test:package
-```
-
-### 5.3 在 package 创建 tag 并发布 GitHub Release
-
-建议 tag 使用 `vX.Y.Z`，并要求与 `pyproject.toml` 的 `version` 一致。
-
-```bash
-git switch package
-git pull --ff-only origin package
-git tag -a vX.Y.Z -m "release: vX.Y.Z"
-git push origin vX.Y.Z
-```
-
-然后在 GitHub UI 基于该 tag 创建并发布 Release（`published`）。
-
-### 5.4 自动发布（GitHub Actions）
-
-工作流文件：
-
-- `.github/workflows/python-publish.yml`
-
-触发条件：
-
-- `release` 事件类型为 `published`
-
-自动校验：
-
-1. `release.target_commitish` 必须是 `package`
-2. `pyproject.toml` 中 `version` 必须与 tag（去掉前缀 `v` 后）完全一致
-
-通过后动作：
-
-1. 使用标签验证时记录的同一个提交构建通用 wheel、sdist 和 [5 个原生 wheel](development_testing.md#构建与验证原生加速包)。覆盖 Windows x64、Linux x86_64 和 ARM64、macOS Intel 和 Apple Silicon。每个 abi3 wheel 需在对应平台的 CPython 3.10 和 3.15 上通过安装验证和测试。
-2. 核对版本和 7 个文件后，通过 Trusted Publishing 上传到 PyPI。任一平台构建、安装或测试失败时停止上传。
-
-> 说明：本地与 CI 均使用原生 `uv`。
-
-## 6. Trusted Publishing 配置清单（PyPI 侧）
-
-在 PyPI 项目 `league-tools` 的 Trusted Publisher 中需要配置：
-
-1. PyPI 项目名：`league-tools`
-2. GitHub 仓库：`<owner>/<repo>`
-3. Workflow 文件名：`python-publish.yml`
-4. Environment 名称：`pypi`
-
-配置完成后，本仓库无需保存 `PYPI_API_TOKEN`。
-
-## 7. 常见失败与处理
-
-- 失败：`release.target_commitish` 不是 `package`
-  - 处理：重新从 `package` 创建/发布 Release
-- 失败：版本不一致
-  - 处理：对齐 `pyproject.toml` 的 `version` 与 tag，再重新发布
-- 失败：PyPI trusted publishing 拒绝
-  - 处理：核对 PyPI 侧 Trusted Publisher 的仓库、workflow、environment 配置
-
-## 8. 常用命令速查
-
-```bash
-# 查看版本
-rg -n '^version = ' pyproject.toml
-
-# 同步远端
-git fetch --all --prune
-
-# 最小回归
-uv run pytest -q
-
-# 合并发布
-git switch package
-git pull --ff-only origin package
-git merge --no-ff test -m "merge(release): test -> package"
-git push origin package
-```
+先检查失败步骤和 PyPI 已有文件。若尚未上传，修复运行环境或 Trusted Publisher 配置后可以重新运行失败任务。手动触发 `python-publish.yml` 时传入 `tag_name`，工作流要求该标签指向当前 `package` 分支的最新提交。若已有部分文件，先核对文件名与摘要，避免重复上传。已发布的代码需要修正时，使用新版本号和新标签。

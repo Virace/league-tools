@@ -20,7 +20,7 @@ from typing import AnyStr, Callable, Dict, List, Optional, Union
 
 import xxhash
 
-from league_tools._accelerator import native
+from league_tools._accelerator import RustBackendError, check_fallback, get_native
 from league_tools.core.section import Archive
 from league_tools.core.window import EntryWindow
 from league_tools.formats.wad.builder import (
@@ -115,15 +115,19 @@ class _V34Directory:
         """首次按键查询时验证小端哈希顺序，纯遍历无需扫描两遍。"""
         if sys.byteorder != "little":
             return False
+        native = get_native()
         if native is not None and isinstance(self.data, bytes):
             return native.wad_sorted(self.data)
+        check_fallback("WAD 目录排序检查需要字节数据")
         return all(map(le, self.keys, self.keys[1:]))
 
     def find(self, key: int) -> tuple[WADSection, ...]:
         """二分定位所有同哈希记录，保留目录顺序。"""
+        native = get_native()
         if native is not None and isinstance(self.data, bytes) and type(key) is int and 0 <= key < 1 << 64:
             start, stop = native.wad_range(self.data, key)
         else:
+            check_fallback("WAD 目录查询需要字节数据和 64 位无符号整数哈希")
             start = bisect_left(self.keys, key)
             stop = bisect_right(self.keys, key, start)
         result = []
@@ -327,7 +331,9 @@ class WAD(WadHeaderAnalyzer):
                 if isinstance(table, _V34Directory):
                     if table.ordered:
                         return table.find(path_hash)
+                    check_fallback("WAD 目录未按小端哈希升序排列")
                     self._directory = table.materialize()
+        check_fallback("WAD 查询需要尚未展开的 v3.4 有序目录")
         return tuple(self._entries.get(path_hash, ()))
 
     def get_entry(self, key: str | int) -> WADSection:
@@ -495,6 +501,8 @@ class WAD(WadHeaderAnalyzer):
             return None
         try:
             data = self.read_entry(file) if data is None else self._decode(file, data)
+        except RustBackendError:
+            raise
         except Exception as e:
             logger.error(f"解压缩文件失败: {e}")
             return None

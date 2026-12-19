@@ -3,7 +3,7 @@
 import logging
 import struct
 
-from league_tools._accelerator import native
+from league_tools._accelerator import check_fallback, get_native
 from league_tools.core.integrity import Integrity
 from league_tools.core.section import SectionNoId
 from league_tools.utils.hash import str_fnv_32
@@ -109,10 +109,12 @@ def _strings(reader, label):
 
 def _events(reader):
     values = _string_section(reader, "EVENTS")
+    native = get_native()
     if native is not None and isinstance(values.data, bytes):
         names = native.event_names(values.data, values.pos, values.end)
         if names is not None:
             return [StringHash(name, key) for name, key in names]
+    check_fallback("BIN 的 EVENTS 需要完整的 ASCII 事件名记录")
     # 原始游标未移动，非 ASCII 名称与损坏记录沿用原解码和偏移诊断。
     return [StringHash(name, str_fnv_32(name)) for name in _read_strings(values, "EVENTS")]
 

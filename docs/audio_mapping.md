@@ -8,6 +8,10 @@
 
 已有可修改的图时，使用 `AudioEventMapper(events_input, hirc).build_mapping()`。每次都按当前图计算，追加 Bank 或修改动作后可重新调用。两种方式都合并同名事件可达的引用媒体，不展开仅用于结构归属的分支。单条事件的播放、诊断和消歧见[接口说明](native_audio_migration.md)。
 
+从 2.2.0 起，若批量映射必须使用 Rust，请在首次使用加速功能前[选择 `rust` 模式](api_basics.md#选择加速后端)，然后调用 `map_banks()`。
+例如，一个库缺少 HIRC 时，默认的 `auto` 会在 Python 图上完成混合求解，`rust` 则抛出 `RustBackendError`。
+`NativeHIRC` 的名称并不表示当前启用了 Rust。可编辑图的 `build_mapping()` 和详细查询始终按 Python 对象的当前状态求解。
+
 对应的常见对象关系如下。
 
 - `Event -> Action -> Sound`

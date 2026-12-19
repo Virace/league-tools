@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 
-from league_tools._accelerator import native
+from league_tools._accelerator import check_fallback, get_native
 from league_tools.core.binary import BinaryReader
 from league_tools.formats.bnk.section.HIRC import (
     Action,
@@ -186,13 +186,14 @@ class NativeHIRC:
         with BinaryReader(source, close_source=isinstance(source, (str, PathLike, bytes))) as reader:
             handle = self._parse_sections(reader, bank)
         if handle is not None and not defer:
-            native.project(handle, bank, _NODE_CLASSES)
+            get_native().project(handle, bank, _NODE_CLASSES)
         self.add_bank(bank)
         return handle
 
     @classmethod
     def _map_sources(cls, sources: Mapping[str, DataSource], hashes: list[int]):
         """临时图只在这里使用，不给公开的可编辑 Bank 保存快照。"""
+        native = get_native()
         graph = cls()
         pending = []
         for name, source in sources.items():
@@ -213,6 +214,7 @@ class NativeHIRC:
             return map(by_hash.__getitem__, hashes)
 
         # 混合多段库、无 HIRC 的库或手工改写的哈希时，在同一张图上继续求解。
+        check_fallback("map_banks 需要至少一个单段 HIRC 库，且事件哈希必须是 32 位无符号整数")
         for bank, handle in pending:
             native.project(handle, bank, _NODE_CLASSES)
         return map_event_ids(graph.banks, hashes)
@@ -220,6 +222,7 @@ class NativeHIRC:
     def _parse_sections(self, reader: BinaryReader, bank: NativeBank):
         """读取 BKHD/HIRC。单段解码成功时返回原生图，其余情况直接填充 bank。"""
 
+        native = get_native()
         seen = set()
         handle = None
         while not reader.is_end():
@@ -254,6 +257,7 @@ class NativeHIRC:
                     if len(data) != size:
                         raise NativeHIRCError("HIRC 截断")
                 if handle is not None:
+                    check_fallback(f"{bank.filename} 包含多个 HIRC 区块")
                     # 多段 HIRC 需要检查前段已出现的全部 ID，包括未知类型。
                     seen.update(handle.ids())
                     native.project(handle, bank, _NODE_CLASSES)
@@ -261,16 +265,20 @@ class NativeHIRC:
                 if native is not None and not seen and isinstance(data, bytes):
                     try:
                         handle = native.decode(data, bank.version, bank.bank_id, bank.bank_type)
-                    except ValueError:
+                    except ValueError as exc:
                         # 让原解析器报告出错的对象、字段与偏移。
-                        pass
+                        check_fallback(f"{bank.filename} 的 HIRC 解码失败：{exc}")
                     else:
                         continue
+                else:
+                    check_fallback("HIRC 原生解码需要单段字节数据")
                 self._parse_hirc_section(_Cursor(data), bank, seen)
             else:
                 reader.skip(size)
         if bank.version is None:
             raise NativeHIRCError("缺少 BKHD")
+        if handle is None and native is not None:
+            check_fallback(f"{bank.filename} 缺少可供 Rust 解码的 HIRC 区块")
         return handle
 
     def _parse_hirc_section(self, reader: _Cursor, bank: NativeBank, seen: set[int]) -> None:

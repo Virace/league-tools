@@ -3,12 +3,13 @@
 from importlib import import_module
 from typing import TYPE_CHECKING
 
+from ._accelerator import RustBackendError, get_backend, is_rust_available, set_backend
 from .logging_control import disable_logging, enable_logging, is_logging_enabled
 
 if TYPE_CHECKING:
     from .formats.bin.parser import BIN
-    from .formats.bnk.parser import BNK
     from .formats.bnk.native_hirc import NativeHIRC
+    from .formats.bnk.parser import BNK
     from .formats.wad.builder import WADBuilder
     from .formats.wad.parser import WAD
     from .formats.wpk.parser import WPK
@@ -29,16 +30,20 @@ _EXPORTS = {
 __all__ = [
     "BIN",
     "BNK",
-    "NativeHIRC",
-    "WADBuilder",
     "WAD",
     "WPK",
     "AudioEventMapper",
     "AudioMapping",
     "MappingAnalyzer",
+    "NativeHIRC",
+    "RustBackendError",
+    "WADBuilder",
     "disable_logging",
     "enable_logging",
+    "get_backend",
     "is_logging_enabled",
+    "is_rust_available",
+    "set_backend",
 ]
 
 

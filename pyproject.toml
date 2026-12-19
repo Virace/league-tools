@@ -1,6 +1,6 @@
 [project]
 name = "league-tools"
-version = "2.1.0"
+version = "2.2.0"
 description = "WAD、BIN、BNK、WPK文件简单处理"
 authors = [{ name = "Virace", email = "Virace@aliyun.com" }]
 keywords = ["league", "wad", "bnk"]
@@ -27,9 +27,10 @@ zstd = [
 ]
 
 [project.urls]
-homepage = "https://github.com/Virace/py-bnk-extract"
-repository = "https://github.com/Virace/py-bnk-extract"
-"Bug Tracker" = "https://github.com/Virace/py-bnk-extract/issues"
+homepage = "https://github.com/Virace/league-tools"
+repository = "https://github.com/Virace/league-tools"
+documentation = "https://github.com/Virace/league-tools/blob/package/docs/api_basics.md"
+"Bug Tracker" = "https://github.com/Virace/league-tools/issues"
 
 
 [build-system]

@@ -61,10 +61,12 @@ jobs:
             exit 1
           fi
           for py in 3.10 3.15; do
-            uv run --no-project --python "$py" --with "./${wheels[0]}" --with pytest --with tomli python -I -c '
+            uv run --isolated --no-project --python "$py" --with "./${wheels[0]}" --with pytest --with tomli python -I -c '
           import sys
-          from league_tools._accelerator import native
-          print(sys.version, native.__file__)
+          from league_tools import is_rust_available
+          if not is_rust_available():
+              sys.exit("Rust extension could not be loaded")
+          print(sys.version, sys.modules["league_tools._native"].__file__)
           import pytest
           sys.exit(pytest.main(["-q", "tests"]))'
           done

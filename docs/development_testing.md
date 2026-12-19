@@ -49,14 +49,23 @@ maturin 会提醒默认构建后端是 Hatchling。显式调用 maturin 才生�
 
 ```powershell
 foreach ($py in '3.10','3.15') {
-    uv run --no-project --python $py --with $wheel --with pytest --with tomli python -I -c "from league_tools._accelerator import native; print(native.__file__)"
+    uv run --isolated --no-project --python $py --with $wheel --with pytest --with tomli python -I -c "import league_tools as lt; lt.set_backend('rust'); print(lt.__file__)"
     if ($LASTEXITCODE) { throw '未加载原生模块' }
-    uv run --no-project --python $py --with $wheel --with pytest --with tomli python -I -m pytest -q tests
+    uv run --isolated --no-project --python $py --with $wheel --with pytest --with tomli python -I -m pytest -q tests
     if ($LASTEXITCODE) { throw '安装包验证失败' }
 }
 ```
 
-可编辑安装从 `src/league_tools` 导入。若该目录放有本地构建的 `_native.pyd`，需在改动 Rust 后重新构建并更新该文件。它不入库，通用包也不包含它。验证纯 Python 行为时，请从独立目录安装通用 wheel。
+可编辑安装从 `src/league_tools` 导入。若该目录放有本地构建的 `_native.pyd`，需在改动 Rust 后重新构建并更新该文件。它不入库，通用包也不包含它。要验证缺少扩展的行为，单独安装通用 wheel。要比较两种实现，可在同一个原生 wheel 上分别启动进程设置 `LEAGUE_TOOLS_BACKEND=python` 和 `LEAGUE_TOOLS_BACKEND=rust`。
+
+后端选择和查询见 [README](../README.md#选择加速后端)。默认测试会启动独立进程，使用已有 BNK 测试数据验证三种模式和缺少 HIRC 的混合输入。强制 Rust 需要满足以下条件，触发回退时会抛出 `RustBackendError`，即使设置了格式解析选项 `strict=False` 也一样。
+
+- WAD 按哈希查询需要尚未通过 `wad.files` 展开的 v3.4 有序目录，哈希须为 64 位无符号整数。
+- WPK 批量解析需要可缓存的非空目录前缀，按物理顺序排列，前缀条目使用数值型 WEM 文件名。单条目录没有此前缀。
+- BIN 的 EVENTS 和单条事件哈希需要普通 ASCII 名称。
+- HIRC 解码要求每个库有一个可解码的 HIRC 区块。直接映射要求至少一个库，事件哈希须为 32 位无符号整数。
+
+只需 Python 详细诊断时可在新进程用 `auto` 或 `python` 复查。强制 Rust 遇到原生解码失败会保留原始异常，不再运行 Python 解析器重建错误位置。
 
 真实样本基准 `scripts/benchmark_audio.py` 默认走可编辑图，添加 `--direct` 后走 `AudioEventMapper.map_banks`。两条路径均可带 `--verify` 核对相同的完整摘要，直接映射只在校验时额外读取对象图。输出的 `native` 字段记录扩展路径，纯 Python 为 `null`。
 
