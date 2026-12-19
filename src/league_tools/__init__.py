@@ -12,8 +12,10 @@ if TYPE_CHECKING:
     from .formats.bnk.parser import BNK
     from .formats.wad.builder import WADBuilder
     from .formats.wad.parser import WAD
+    from .formats.wem import compare_wem, inspect_wem
     from .formats.wpk.parser import WPK
     from .tools.audio_mapper import AudioEventMapper, AudioMapping, MappingAnalyzer
+    from .tools.wem_match import match_wem
 
 _EXPORTS = {
     "BIN": ".formats.bin.parser",
@@ -25,6 +27,9 @@ _EXPORTS = {
     "AudioEventMapper": ".tools.audio_mapper",
     "AudioMapping": ".tools.audio_mapper",
     "MappingAnalyzer": ".tools.audio_mapper",
+    "compare_wem": ".formats.wem",
+    "inspect_wem": ".formats.wem",
+    "match_wem": ".tools.wem_match",
 }
 
 __all__ = [
@@ -38,11 +43,14 @@ __all__ = [
     "NativeHIRC",
     "RustBackendError",
     "WADBuilder",
+    "compare_wem",
     "disable_logging",
     "enable_logging",
     "get_backend",
+    "inspect_wem",
     "is_logging_enabled",
     "is_rust_available",
+    "match_wem",
     "set_backend",
 ]
 

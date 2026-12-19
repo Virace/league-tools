@@ -1,4 +1,5 @@
 use crate::model::{Bank, Node};
+use league_tools_media::{is_prefetch_sound, Comparison};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
@@ -105,10 +106,41 @@ impl Bank {
     fn ids(&self) -> &[u32] {
         &self.order
     }
+
+    /// 只为主动查询声明的调用投影命中的 Sound，保留库内原序和同媒体的不同对象。
+    fn prefetch_sounds(&self, version: u32) -> Vec<(u32, u32, u8)> {
+        self.order
+            .iter()
+            .filter_map(|&id| match self.nodes[&id] {
+                Node::Sound { source, stream } if is_prefetch_sound(version, stream, source) => {
+                    Some((id, source, stream))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[pyfunction]
+fn wem_size(header: &[u8]) -> Option<u64> {
+    league_tools_media::declared_size(header)
+}
+
+#[pyfunction]
+fn compare_wem(fragment: &[u8], candidate: &[u8], size: u64) -> &'static str {
+    match league_tools_media::compare_wem(fragment, candidate, size) {
+        Comparison::Unknown => "unknown",
+        Comparison::LengthMismatch => "length_mismatch",
+        Comparison::Different => "different",
+        Comparison::HashOnly => "hash_only",
+        Comparison::Exact => "exact",
+    }
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Bank>()?;
+    m.add_function(wrap_pyfunction!(wem_size, m)?)?;
+    m.add_function(wrap_pyfunction!(compare_wem, m)?)?;
     m.add_function(wrap_pyfunction!(decode, m)?)?;
     m.add_function(wrap_pyfunction!(project, m)?)
 }

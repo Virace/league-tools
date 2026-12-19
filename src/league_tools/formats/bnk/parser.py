@@ -369,7 +369,8 @@ class BNK(MediaArchive):
         """是否存在 DATA。受损库中不可读取的目录项见 recovery_issues。"""
         return self._data_section is not None or self._recovered is not None
 
-    def _read_payload(self, item: WemFile) -> bytes:
+    def _read_payload(self, item: WemFile, count: int | None = None) -> bytes:
+        """按 DIDX 边界读取。125 错位库须先恢复并校验完整记录，才能截取前缀。"""
         if not self.has_data:
             raise BNKFormatError("内嵌媒体缺少 DATA")
         if self._data is None:
@@ -381,14 +382,14 @@ class BNK(MediaArchive):
             if isinstance(span, RecoveryIssue):
                 raise BNKFormatError(f"媒体 {item.id} @ {span.source_offset}: {span.reason}")
             try:
-                return span.read(self._data)
+                return span.read(self._data)[:count]
             except ValueError as exc:
                 raise BNKFormatError(f"媒体 {item.id}: {exc}") from exc
         reader = self._data_section._data
         if min(item.offset, item.length) < 0 or item.offset + item.length > reader.end:
             raise BNKFormatError(f"媒体 {item.id} 超出 DATA")
         reader.seek(item.offset, 0)
-        return reader.bytes(item.length)
+        return reader.bytes(item.length if count is None else count)
 
     def get_soundbank_id(self) -> Optional[int]:
         """获取音频资源库ID"""

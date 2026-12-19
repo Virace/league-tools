@@ -34,8 +34,8 @@ uv run pytest -q
 Windows 和 macOS 可在仓库根目录使用以下构建命令。
 
 ```powershell
-cargo fmt --manifest-path native/Cargo.toml --check
-cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
+cargo fmt --manifest-path native/Cargo.toml --all --check
+cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 uv run --no-project --python 3.15 --with maturin==1.16.0 maturin build --locked --release --out dist
 ```
 
@@ -66,6 +66,15 @@ foreach ($py in '3.10','3.15') {
 - HIRC 解码要求每个库有一个可解码的 HIRC 区块。直接映射要求至少一个库，事件哈希须为 32 位无符号整数。
 
 只需 Python 详细诊断时可在新进程用 `auto` 或 `python` 复查。强制 Rust 遇到原生解码失败会保留原始异常，不再运行 Python 解析器重建错误位置。
+
+直接映射的限制也适用于 `map_banks_with_prefetch`。可编辑图的 `prefetch_refs()` 读取当前 Python 对象。
+原生扩展的 Sound 判定和 WEM 字节核对复用 [league-tools-media](../native/media/src/lib.rs)，通用包保留 Python 实现。
+Rust 调用方可直接依赖 `native/media`，传入已解析的 Sound 字段、媒体前缀和实际长度，无需 PyO3。
+已安装 wasm32 目标时，可单独检查该库的构建，不生成网页绑定。
+
+```powershell
+cargo build --locked --release --manifest-path native/Cargo.toml --target wasm32-unknown-unknown -p league-tools-media
+```
 
 真实样本基准 `scripts/benchmark_audio.py` 默认走可编辑图，添加 `--direct` 后走 `AudioEventMapper.map_banks`。两条路径均可带 `--verify` 核对相同的完整摘要，直接映射只在校验时额外读取对象图。输出的 `native` 字段记录扩展路径，纯 Python 为 `null`。
 

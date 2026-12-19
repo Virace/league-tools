@@ -4,11 +4,16 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[workspace]
+members = ["media"]
+resolver = "2"
+
 [lib]
 name = "_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+league-tools-media = { path = "media" }
 pyo3 = { version = "=0.29.0", features = ["abi3-py310"] }
 
 [profile.release]
