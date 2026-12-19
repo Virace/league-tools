@@ -17,6 +17,10 @@ from league_tools import (
     AudioEventMapper,
     AudioMapping,
     MappingAnalyzer,
+    RustBackendError,
+    get_backend,
+    is_rust_available,
+    set_backend,
     enable_logging,
     disable_logging,
     is_logging_enabled,
@@ -24,6 +28,29 @@ from league_tools import (
 ```
 
 运行时 HIRC 统一使用 NativeHIRC。参阅[单事件和按需读取](native_audio_migration.md)。
+
+### 选择加速后端
+
+从 2.2.0 起，默认 `auto` 优先使用 Rust，扩展不可用或输入需要回退时使用 Python。`python` 跳过加速扩展。
+如果批处理必须使用 Rust，在首次使用加速功能前选择 `rust`。以下示例让调用方明确获知失败原因。
+
+```python
+from league_tools import AudioEventMapper, RustBackendError, set_backend
+
+try:
+    set_backend("rust")
+    result = AudioEventMapper.map_banks(["Play_Test"], {"sfx": "sfx_events.bnk"})
+except RustBackendError as exc:
+    raise SystemExit(f"无法用 Rust 完成映射：{exc}") from exc
+```
+
+也可在启动进程前设置 `LEAGUE_TOOLS_BACKEND`。设为 `rust` 时，缺少扩展会在导入包时就报错。
+若要在应用内捕获加载错误，保留默认环境并在 `try` 中调用 `set_backend("rust")`。
+API 可覆盖环境变量的初始值，首次使用加速功能后只能重复设置相同模式。切换模式请另开进程。
+
+`get_backend()` 返回配置值。`auto` 下，同一批输入的不同操作可能使用不同实现。
+`is_rust_available()` 会尝试导入扩展，即使在 `python` 模式下也可主动探测。它不锁定配置，也不保证具体输入能由 Rust 处理。
+支持范围见[原生加速限制](development_testing.md#构建与验证原生加速包)。
 
 ## 2. 四种格式最小示例
 

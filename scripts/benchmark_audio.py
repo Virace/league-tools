@@ -124,12 +124,15 @@ def main() -> None:
         "module": api.__file__,
         "champions": len(paths),
         "direct": args.direct,
-        "native": getattr(sys.modules.get("league_tools._native"), "__file__", None),
     }
     times: Counter[str] = Counter()
     start = perf_counter_ns()
     results = [_champion(api, path, times, args.verify, args.direct) for path in paths]
     times["total"] = perf_counter_ns() - start
+    # auto 模式在首次使用加速功能时才加载扩展。
+    report["native"] = getattr(
+        sys.modules.get("league_tools._native"), "__file__", None
+    )
     if args.verify:
         report["sha256"] = hashlib.sha256(json.dumps(results).encode()).hexdigest()
     else:

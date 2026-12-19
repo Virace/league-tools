@@ -12,7 +12,7 @@
 import struct
 from typing import List
 
-from league_tools._accelerator import native
+from league_tools._accelerator import check_fallback, get_native
 from league_tools.core.integrity import Integrity
 from league_tools.core.section import MediaArchive, WemFile
 
@@ -97,21 +97,26 @@ class WPK(Integrity, MediaArchive):
             prefix = self._data.bytes(last - table_end)
 
         # 按物理顺序限制各描述符，最终按目录声明顺序返回，允许重复媒体 ID。
+        native = get_native()
         records = {}
         limit = self._data.end
         for index in order:
             pos = self.offsets[index]
             if not table_end <= pos <= limit - 12:
                 self._report(12 + 4 * index, f"记录 #{index} 描述符偏移 {pos} 越界或重叠")
+                check_fallback("WPK 描述符偏移无效")
                 continue
             try:
                 item, end = self._descriptor(pos, limit, prefix, table_end)
             except (ValueError, WPKFormatError) as exc:
                 self._report(pos, f"记录 #{index} {exc}")
+                check_fallback("WPK 描述符损坏")
             else:
                 # 末项确定目录终点后，批量处理已缓存的前缀。回退时复用本次读取。
-                if native is not None and pos == last and self._read_prefix(offsets, prefix, item, end):
-                    return
+                if native is not None and pos == last:
+                    if self._read_prefix(offsets, prefix, item, end):
+                        return
+                    check_fallback("WPK 需要可缓存的升序目录前缀和数值型 WEM 名称")
                 records[index] = item, end
             limit = pos
         if records and not self.diagnostics:
@@ -137,7 +142,7 @@ class WPK(Integrity, MediaArchive):
             return False
         if last.offset < directory_end or last.offset + last.length > self._data.end:
             return False
-        rows = native.wpk_prefix(table, prefix, directory_end, self._data.end)
+        rows = get_native().wpk_prefix(table, prefix, directory_end, self._data.end)
         if rows is None:
             return False
         if self.offsets[0] != 12 + len(table):
