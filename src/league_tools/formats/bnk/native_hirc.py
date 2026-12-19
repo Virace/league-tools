@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import struct
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
+from typing import NamedTuple
 
 from league_tools._accelerator import check_fallback, get_native
 from league_tools.core.binary import BinaryReader
@@ -76,6 +77,16 @@ class _Cursor:
         return struct.unpack_from("<I", self.data, self.advance(4))[0]
 
 
+class PrefetchRef(NamedTuple):
+    """事件库内一条 Sound 的预加载声明，不能据此推断媒体是否完整。"""
+
+    sound_id: int
+    media_id: int
+    stream_type: int
+    version: int
+    bank_id: int | None
+
+
 @dataclass
 class NativeBank:
     """单个 BNK 的最小 HIRC 对象集合。"""
@@ -98,6 +109,17 @@ class NativeBank:
     bank_id: int | None = None
     bank_type: int | None = None
     restored_crlf: int = 0
+
+    def prefetch_refs(self) -> tuple[PrefetchRef, ...]:
+        """按当前对象顺序获取声明，不依赖 BIN 事件名或事件可达性。"""
+        # 只核实了 145 的 Sound 枚举。MusicTrack 的来源布局不同。
+        if self.version != 145:
+            return ()
+        return tuple(
+            PrefetchRef(s.object_id, s.source_id, s.stream_type, self.version, self.bank_id)
+            for s in self.sounds.values()
+            if s.stream_type == 1 and s.source_id != 0
+        )
 
     def stats(self) -> dict[str, int]:
         """返回当前 bank 的对象统计。"""
@@ -191,7 +213,13 @@ class NativeHIRC:
         return handle
 
     @classmethod
-    def _map_sources(cls, sources: Mapping[str, DataSource], hashes: list[int]):
+    def _map_sources(
+        cls,
+        sources: Mapping[str, DataSource],
+        hashes: list[int],
+        *,
+        prefetch: dict[str, tuple[PrefetchRef, ...]] | None = None,
+    ) -> Iterable[list[int] | set[int] | None]:
         """临时图只在这里使用，不给公开的可编辑 Bank 保存快照。"""
         native = get_native()
         graph = cls()
@@ -208,6 +236,12 @@ class NativeHIRC:
             # 同一个事件可能在多个 BIN 分组出现，只求解一次，避免重复展开大量媒体。
             keys = list(dict.fromkeys(hashes))
             rows = native.map_events([handle for _, handle in pending], keys)
+            if prefetch is not None:
+                for bank, handle in pending:
+                    prefetch[bank.filename] = tuple(
+                        PrefetchRef(sound, media, stream, bank.version, bank.bank_id)
+                        for sound, media, stream in handle.prefetch_sounds(bank.version)
+                    )
             if len(keys) == len(hashes):
                 return rows
             by_hash = dict(zip(keys, rows, strict=True))
@@ -217,6 +251,8 @@ class NativeHIRC:
         check_fallback("map_banks 需要至少一个单段 HIRC 库，且事件哈希必须是 32 位无符号整数")
         for bank, handle in pending:
             native.project(handle, bank, _NODE_CLASSES)
+        if prefetch is not None:
+            prefetch.update((name, bank.prefetch_refs()) for name, bank in graph.banks.items())
         return map_event_ids(graph.banks, hashes)
 
     def _parse_sections(self, reader: BinaryReader, bank: NativeBank):

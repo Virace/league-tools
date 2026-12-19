@@ -18,12 +18,15 @@
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Protocol, Set, Union
+from typing import TYPE_CHECKING, Dict, List, Optional, Protocol, Set, Union
 
 from ..formats import BIN, StringHash
 from ..formats.bnk.resolver import map_event_ids
 from ..utils.hash import str_fnv_32
 from ..utils.type_hints import DataSource
+
+if TYPE_CHECKING:
+    from ..formats.bnk.native_hirc import PrefetchRef
 
 
 class HIRCBankLike(Protocol):
@@ -340,10 +343,31 @@ class AudioEventMapper:
 
         调用方的流保持打开，读取从头开始。需要编辑或查询对象时请用 NativeHIRC。
         """
+        return cls._map_banks(events_input, banks, None)
+
+    @classmethod
+    def map_banks_with_prefetch(
+        cls, events_input: BIN | list[str], banks: Mapping[str, DataSource]
+    ) -> tuple[AudioMapping, dict[str, tuple["PrefetchRef", ...]]]:
+        """一次解析返回双向映射和按输入库名分组的声明。事件名为空时也保留声明。"""
+        refs: dict[str, tuple[PrefetchRef, ...]] = {}
+        mapping = cls._map_banks(events_input, banks, refs)
+        return mapping, refs
+
+    @classmethod
+    def _map_banks(
+        cls,
+        events_input: BIN | list[str],
+        banks: Mapping[str, DataSource],
+        prefetch: dict[str, tuple["PrefetchRef", ...]] | None,
+    ) -> AudioMapping:
+        """直接映射和声明查询共享同一份临时图。"""
         from ..formats.bnk.native_hirc import NativeHIRC
 
         events = cls._event_strings(events_input)
-        rows = NativeHIRC._map_sources(banks, [event.hash for event in events])
+        rows = NativeHIRC._map_sources(
+            banks, [event.hash for event in events], prefetch=prefetch
+        )
         return cls._mapping(events, rows)
 
     @staticmethod

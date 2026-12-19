@@ -19,6 +19,7 @@ with WAD(wad_path) as wad:
 ```
 
 `wad.files` 和 `wpk.files` 是目录。重复 ID 时从后者选择具体记录传给 `read_wem`。
+BNK、WPK 的 `read_wem(record, limit=12)` 可按需读取文件头。同号媒体可能分别是预加载片段和完整原件，见[预加载声明与 WEM 配对](https://github.com/Virace/league-tools/blob/package/docs/audio_mapping.md#预加载声明与-wem-配对)。
 WAD 和 WPK 接管输入流并在退出时关闭。WPK 只关闭自己的条目流，外层 WAD 要保持打开。
 类型 0 按范围读取，类型 4 按块校验、解压，每个窗口缓存最近两块。类型 1、3 打开时整条解压。
 关闭或原位重建 WAD 后，旧条目和窗口失效。重建后请从新目录重新选取。
@@ -88,7 +89,7 @@ API 可覆盖初始模式。首次使用加速功能后，整个进程共用该�
 `is_rust_available()` 会显式尝试加载扩展，即使在 `python` 模式也只探测可用性，不改变计算方式。
 
 强制 Rust 的范围包括 WAD 目录查询、WPK 目录前缀、BIN 事件名、事件哈希、
-HIRC 解码和 `map_banks()`。例如混入缺少 HIRC 的库时，`auto` 继续用 Python 映射，`rust` 直接报错。
+HIRC 解码、直接映射和 WEM 原件判定。例如混入缺少 HIRC 的库时，`auto` 继续用 Python 映射，`rust` 直接报错。
 文件读写、可编辑图的 `build_mapping()` 和详细查询仍由 Python 处理。具体限制见[开发测试](https://github.com/Virace/league-tools/blob/package/docs/development_testing.md#构建与验证原生加速包)。
 
 ## 使用
@@ -178,6 +179,8 @@ mapping = AudioEventMapper.map_banks(
 )
 ```
 
+同时需要库级预加载声明时，改用 `mapping, refs = AudioEventMapper.map_banks_with_prefetch(events, banks)`。
+即使事件名列表为空，也能从 `refs[库名]` 取得已核实的 Wwise 145 Sound 声明，无需读取媒体。
 需要查看或修改对象、反复查询事件时，保留 `NativeHIRC` 图。
 
 ```python

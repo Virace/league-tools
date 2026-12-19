@@ -17,6 +17,9 @@ from league_tools import (
     AudioEventMapper,
     AudioMapping,
     MappingAnalyzer,
+    compare_wem,
+    inspect_wem,
+    match_wem,
     RustBackendError,
     get_backend,
     is_rust_available,
@@ -27,7 +30,7 @@ from league_tools import (
 )
 ```
 
-运行时 HIRC 统一使用 NativeHIRC。参阅[单事件和按需读取](native_audio_migration.md)。
+运行时 HIRC 统一使用 NativeHIRC。参阅[单事件和按需读取](native_audio_migration.md)及[预加载声明与 WEM 配对](audio_mapping.md#预加载声明与-wem-配对)。
 
 ### 选择加速后端
 

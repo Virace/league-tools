@@ -29,6 +29,65 @@ source_id == <source_id>.wem
 - **AudioEventMapper**: 映射构建器
 - **MappingAnalyzer**: 数据分析器
 
+## 预加载声明与 WEM 配对
+
+从 2.3.0 起，可以区分事件库的预加载声明和原件的实际长度。起播时预读的片段可能能解码，也可能与 WPK 原件同号。
+列目录时可以只查声明，选中具体位置后再核对字节。两个步骤互相独立。
+
+### 从事件库取得声明
+
+```python
+from league_tools import AudioEventMapper
+
+mapping, refs = AudioEventMapper.map_banks_with_prefetch(
+    [], {"sfx": "sfx_events.bnk"}  # 也可以传 BIN 或事件名列表
+)
+media_ids = {ref.media_id for ref in refs["sfx"]}
+```
+
+该入口与 `map_banks` 共用一次解析和相同的后端约束，额外按输入库名返回声明。
+已有可编辑图时直接调用 `hirc.banks[name].prefetch_refs()`，读取当前图，无需再打开事件库。
+两者都按库内顺序保留每个 Sound 的 `sound_id`、`media_id`、`stream_type`、事件库 `version` 和 `bank_id`。
+多个 Sound 可以指向同一媒体。按库和具体目录位置归并，不能跨库仅按 ID 去重。
+
+目前只识别已核对的 Wwise 145 Sound、流类型 1、非零媒体 ID。
+其他版本和 MusicTrack 不套用此规则。空元组只表示无已识别声明。
+事件名为空、事件不可达时仍可取声明，不会给 `AudioMapping` 添加事件。
+
+### 核对一个物理位置
+
+由调用方限定游戏版本、对象、皮肤和配套的 BIN 声明。以下示例假定已确认两个容器的来源。
+
+```python
+from league_tools import BNK, WPK, match_wem
+
+with BNK("sfx_audio.bnk") as bank, WPK("sfx_audio.wpk") as pack:
+    for record in bank.find_media(915392077):
+        result = match_wem(record.id, bank.read_wem(record), {"sfx": pack})
+        print(record.offset, result.info.status, result.info.declared_length)
+        for candidate in result.candidates:
+            print(candidate.archive, candidate.record.offset, candidate.status)
+```
+
+传给 `match_wem` 的必须是该位置的全部原件。读取范围以 DIDX 或 WPK 目录为准。
+事件库 145 搭配音频库 134 时，声明的预读量可能大于实际短段，不能据此向后多读或否决匹配。
+
+- `result.info` 比较实际 `length` 与 RIFF/WAVE 声明的总长 `declared_length`。
+  `short` 表示短于声明，`complete` 表示外层长度吻合，`overlong` 表示超长，`unknown` 表示头部不足或无法识别。长度吻合不保证解码成功。
+- 仅非零 ID 的短位置查询候选。`candidates` 按容器和目录原序保留同号记录。
+  长度不符返回 `length_mismatch`，跳过正文。长度吻合时只读与短段等长的前缀。
+  `exact` 要求全部原件字节相同，包含 RIFF/WAVE 和长度字段。
+  `hash_only` 表示可见差异仅在解析出的 `hash` 块内容中，`different` 表示其他差异，均不算严格匹配。
+- `result.matches` 包含所有 `exact` 记录。零个匹配时保留短位置和未确认状态，多个匹配时保留来源歧义。
+  选定来源后可在容器关闭前调用 `pack.read_wem(candidate.record)`。完整文件已从头开始，无需拼接。
+
+没有事件库时，音乐和音效都可以按上述字节规则核对。只有原件或离线数据时，使用
+`inspect_wem(data)` 和 `compare_wem(fragment, candidate)`。仅持有头部时可用
+`inspect_wem(header, length=record.length)`，通常只需读取 12 字节。
+比较时可用 `compare_wem(fragment, prefix, length=candidate_length)` 传入候选的目录长度。
+短位置并非短于声明、头部无法识别或候选前缀不足以核实时，比较返回 `unknown`。
+BNK、WPK 的 `read_wem(record, limit=n)` 最多返回该条开头的 n 字节。Wwise 125 错位库仍先恢复并校验整条。
+
 ## 映射路径
 
 ```

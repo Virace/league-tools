@@ -5,6 +5,7 @@ import struct
 import subprocess
 import sys
 from importlib.util import find_spec
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -70,6 +71,44 @@ def _build_sound_payload(object_id: int, wem_id: int) -> bytes:
         + struct.pack("<I", wem_id)
         + b"\x00" * 8
     )
+
+
+def test_prefetch_keeps_distinct_sounds_without_named_events() -> None:
+    """缩减自国服 16.24 的 Viktor 24 双引用和 Map22 无事件名场景。"""
+    media = 966553712
+    rows = [
+        (856959277, 1, media),
+        (884861646, 1, media),
+        (3, 0, 10),
+        (4, 2, 11),
+        (5, 1, 0),
+    ]
+    hirc = _pack_section(
+        b"HIRC",
+        struct.pack("<I", len(rows))
+        + b"".join(
+            _pack_hirc_object(2, struct.pack("<IIBII", obj, 0, stream, source, 2120))
+            for obj, stream, source in rows
+        ),
+    )
+    banks = {
+        name: _pack_section(b"BKHD", struct.pack("<IIII", version, 77, 0, 0)) + hirc
+        for name, version in (("sfx", 145), ("older", 134))
+    }
+    mapping, refs = AudioEventMapper.map_banks_with_prefetch([], banks)
+    assert mapping.forward_mapping == {}
+    assert refs["older"] == ()
+    assert [
+        (r.sound_id, r.media_id, r.stream_type, r.version, r.bank_id)
+        for r in refs["sfx"]
+    ] == [
+        (856959277, media, 1, 145, 77),
+        (884861646, media, 1, 145, 77),
+    ]
+    bank = NativeHIRC.from_stream(BytesIO(banks["sfx"]), name="sfx").banks["sfx"]
+    assert bank.prefetch_refs() == refs["sfx"]
+    bank.sounds[856959277].stream_type = 2
+    assert bank.prefetch_refs() == refs["sfx"][1:]
 
 
 def _build_random_container_payload(

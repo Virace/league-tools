@@ -173,14 +173,16 @@ class WPK(Integrity, MediaArchive):
         media_id = int(name[:-4]) if name.endswith(".wem") else 0
         return WemFile(id=media_id, filename=name, offset=offset, length=length), end
 
-    def _read_payload(self, item: WemFile) -> bytes:
+    def _read_payload(self, item: WemFile, count: int | None = None) -> bytes:
+        """前缀读取也校验完整的目录范围。"""
         if self._data is None:
             raise ValueError("WPK 已关闭")
         if min(item.offset, item.length) < 0 or item.offset + item.length > self._data.end:
             raise WPKFormatError(f"{self.source} @ {item.offset}: {item.filename} 数据越界")
         self._data.seek(item.offset, 0)
-        data = self._data.bytes(item.length)
-        if len(data) != item.length:
+        size = item.length if count is None else count
+        data = self._data.bytes(size)
+        if len(data) != size:
             raise WPKFormatError(f"{self.source} @ {item.offset}: {item.filename} 数据截断")
         return data
 

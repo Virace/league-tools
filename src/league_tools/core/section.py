@@ -10,6 +10,7 @@
 import abc
 from dataclasses import dataclass
 from functools import cached_property
+from operator import index
 from pathlib import Path
 from typing import Optional, Union
 
@@ -107,8 +108,8 @@ class MediaArchive(Archive):
         """同 ID 的所有记录，按目录原序返回。"""
         return tuple(self._media_index.get(media_id, ()))
 
-    def read_wem(self, item: "int | WemFile") -> bytes:
-        """从当前目录读取指定记录，不填充其他媒体。"""
+    def read_wem(self, item: "int | WemFile", *, limit: int | None = None) -> bytes:
+        """读取指定记录的独立字节。指定 limit 时最多读取该条开头的相应字节数。"""
         if isinstance(item, int):
             matches = self.find_media(item)
             if not matches:
@@ -118,6 +119,11 @@ class MediaArchive(Archive):
             item = matches[0]
         elif not any(entry is item for entry in self.find_media(item.id)):
             raise ValueError("媒体记录不属于当前目录")
+        if limit is not None:
+            limit = index(limit)
+            if limit < 0:
+                raise ValueError("媒体读取上限不能为负数")
+            return self._read_payload(item, min(limit, item.length))
         return self._read_payload(item)
 
 
