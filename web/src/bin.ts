@@ -1,4 +1,4 @@
-import { Cursor, encoder, load } from './runtime.js';
+import { FormatError, Cursor, encoder, load } from './runtime.js';
 import type { Runtime, Wasm } from './runtime.js';
 
 export interface BinApi {
@@ -30,7 +30,7 @@ function readBin(c: Cursor, strict: boolean): Bin {
   const diagnostics = c.array(() => ({ offset: c.num(), reason: c.text() }));
   if (strict && diagnostics.length) {
     const d = diagnostics[0]!;
-    throw new Error(`BIN @ ${d.offset}: ${d.reason}`);
+    throw new FormatError(`BIN @ ${d.offset}: ${d.reason}`);
   }
   const isSkin = !!c.byte();
   const themeMusic = c.array(() => c.text());

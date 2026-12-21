@@ -66,6 +66,9 @@ export interface EventResult {
   sources: string[];
   edgeBanks: [string, string | undefined][];
   ambiguousBanks: [number, string[]][];
+  missingBanks: { edgeIndex: number; bank: string; actionId: number; targetId: number;
+    bankId: number; bankType?: number }[];
+  mediaSources: { edgeIndex: number; bank: string; objectId: number; mediaId: number }[];
 }
 
 export interface PlaybackResult {
@@ -116,9 +119,18 @@ function eventResult(c: Cursor, eventId: number, names: string[]): EventResult {
     return [from, role, to];
   });
   const sources = c.array(source);
+  const missingBanks = c.array(() => {
+    const edgeIndex = c.num(), [actionId, , targetId] = edges[edgeIndex]!;
+    return { edgeIndex, bank: edgeBanks[edgeIndex]![0], actionId, targetId,
+      bankId: c.num(), bankType: c.opt() };
+  });
+  const mediaSources: EventResult['mediaSources'] = [];
+  edges.forEach(([objectId, role, mediaId], edgeIndex) => {
+    if (role === 'media') mediaSources.push({ edgeIndex, bank: edgeBanks[edgeIndex]![0], objectId, mediaId });
+  });
   const ambiguousBanks = c.array<[number, string[]]>(() => [c.num(), c.array(source)]);
   return { eventId, status, bank, actions, mediaIds, referencedIds, structuralIds, missingIds,
-    unsupportedIds, emptyIds, edges, sources, edgeBanks, ambiguousBanks };
+    unsupportedIds, emptyIds, edges, sources, edgeBanks, ambiguousBanks, missingBanks, mediaSources };
 }
 
 export interface EventGraph {

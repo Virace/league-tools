@@ -11,6 +11,11 @@ WAD 文件是英雄联盟使用的资源存档格式，类似 ZIP 压缩包，�
 
 传入路径时，Rust 为每个 WAD 持有一个只读文件句柄、一份 16 KiB 读取缓冲区和目录。条目窗口共用父文件，拥有各自的逻辑游标。顺序小读取可命中缓冲区，随机跳转可能放弃尚未使用的预读字节。关闭 WAD 释放句柄和读取缓冲区，并使已打开的窗口失效。已取得的 Python 目录对象仍可占用内存。
 
+本地 `WAD(path)` 提供两个只读属性。借用区间源或普通流返回 `None`，关闭后访问抛出 `ValueError`，原位重建后对应新句柄。
+
+- `file_identity` 每次从已打开的文件取得 `FileIdentity(dev, ino, size, mtime_ns)`，与当前 Python 的 `os.fstat` 对齐，不再查路径。Windows 用句柄副本临时创建 CRT 描述符，失败时传播异常。不同 Python 版本的设备号宽度可能不同。身份只反映查询时刻，不能保证文件内容未被原位改写。
+- `requested_bytes` 从本次打开开始累计传给原生读取器的请求长度，含目录、重复读取、嵌套 WPK 和实际发起的失败请求，达到 u64 上限后饱和。按存储区间计，排除缓冲预读，不代表磁盘流量或解压后的长度。
+
 同一 WAD 对共享文件游标的访问会串行执行。解析本地未压缩 WPK 的目录时，Rust 一次持有该 WAD 的读取锁并释放 Python GIL。其他线程可以处理别的文件，同一 WAD 上的读取、关闭或原位重建须等待这次解析结束。
 
 Windows 下，路径输入沿用 Python `open` 的共享方式。文件打开期间允许其他读写句柄，常规重命名和替换会受阻。客户端更新前应关闭 WAD，更新后重新打开并查找条目。文件缓冲无法隔离其他进程的原地写入，使用期间应保持源文件稳定。需要自定义共享模式或缓冲区时，可以传入已打开的可定位二进制流。
@@ -127,6 +132,7 @@ with WAD.from_source(source, name="DATA/FINAL/Champions/Yasuo.en_US.wad.client")
 ```
 
 - `size` 是逻辑文件字节数。同步 `read_at(offset, length)` 返回从 offset 起的 length 个字节，缺块、短读、版本变化或越界都应报告。长度与偏移可使用 64 位无符号整数。Rust 决定目录、块表和目标读取区间，宿主负责取回数据。
+- 仅在 `read_at` 无共享游标、允许多线程同时调用且长度和版本检查也线程安全时，在源上声明 `concurrent_reads = True`。打开时读取该标记。不同条目可同时请求，普通流和未声明的源仍串行。同一条目窗口的游标不可并发使用。关闭不取消已经发出的回调，成功返回的字节须再次通过打开状态、条目归属和版本检查。调用方应等待在途请求退出后再释放底层源。显式加载整张块表和重建仍使用独占锁。
 - 同一个源需要固定版本。有 `version` 属性时，窗口在读前、读后及使用缓存时检查标识和长度。无版本标识时调用方保证内容稳定。远端适配器负责将 WAD 区间映射到清单中的块，校验网络响应和原始块，管理缓存。
 - 类型 0 的 WPK 只需目录和所选位置。指定逻辑文件名可定位类型 4 的块表。WAD 子块及远端传输块的边界各自独立。全量导出和重建需要读取完整内容。
 - 使用 `wad.find_entries(key)` 保留同路径哈希的所有记录。要求唯一目标时才用 `get_entry`。Web 用法见[异步区间源](../web/README.md#异步区间源)。
@@ -168,7 +174,7 @@ print(report.missing_paths)
 ```
 
 - `WADSnapshot` 从原始目录导出，保留 `version`、`file_count`、`header_size`。更改活动的 `wad.files` 列表或其中的 Python 对象不会改写快照。每次访问 `snapshot.files` 都按原序展开不可变记录。只查一个路径或整数哈希时用 `snapshot.find_entries(key)`。快照记录带原始序号 `ordinal` 和位置，不能交给活动 WAD 读取。
-- 省略 `paths` 或传空序列时比较全部记录。结果按路径哈希升序分组，`status` 为 `added`、`removed`、`changed` 或 `unchanged`。两侧签名各自保留原序，判断相等时忽略顺序，保留每种签名的出现次数。指定路径在两侧均缺失时，列入 `missing_paths`。哈希命中不能消除同名或碰撞歧义。
+- 省略 `paths` 或传 `None` 时比较全部记录。空序列或空迭代器返回空结果，字符串按单个路径处理。结果按路径哈希升序分组，`status` 为 `added`、`removed`、`changed` 或 `unchanged`。两侧签名各自保留原序，判断相等时忽略顺序，保留每种签名的出现次数。指定路径在两侧均缺失时，列入 `missing_paths`。哈希命中不能消除同名或碰撞歧义。
 - `record.signature` 包含路径哈希、逻辑长度、存储长度、类型、子块数、重复标志和目录里的 `checksum` 原值。仅移动存储位置或首个子块索引不算变化。重新压缩可能改变签名，旧格式可能缺少校验和，零值也不提供校验证据。判断逻辑内容是否一致，需要读取并比较相应条目。
 
 浏览器端使用 [Web 目录快照与比较](../web/README.md#目录快照与比较)。
@@ -311,7 +317,7 @@ except FileNotFoundError:
     print("文件不存在")
 ```
 
-`WADFormatError` 继承 `ValueError`，覆盖目录解析、条目范围、存储校验和解压错误。原有的 `MalformedSubchunkError` 是其子类。路径缺失抛出 `KeyError`，歧义、条目归属不符或 WAD 已关闭抛出 `ValueError`。源回调抛出的异常保留原类型和上下文，区间短读或版本改变会报告 `OSError`。旧的 `extract_by_section` 遇到重定向或 WAD 解码失败仍返回 `None`，需要错误细节时用 `read_entry`。
+`WADFormatError` 继承 `league_tools.FormatError`（`ValueError` 子类），覆盖目录解析、条目范围、存储校验和解压错误。原有的 `MalformedSubchunkError` 是其子类。路径缺失抛出 `KeyError`，歧义、条目归属不符或 WAD 已关闭抛出 `ValueError`。源回调抛出的异常保留原类型和上下文，区间短读或版本改变会报告 `OSError`。旧的 `extract_by_section` 遇到重定向或 WAD 解码失败仍返回 `None`，需要错误细节时用 `read_entry`。
 
 `rebuild` 相关异常：
 

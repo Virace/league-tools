@@ -1,7 +1,8 @@
-import { Input, encoder, load, u32, u64 } from './runtime.js';
+import { FormatError, Input, encoder, load, u32, u64 } from './runtime.js';
 import type { Cursor, Decompress, RangeSource, Runtime, Source, Wasm } from './runtime.js';
 
-export class WadFormatError extends Error {
+
+export class WadFormatError extends FormatError {
   override readonly name = 'WadFormatError';
 }
 
@@ -195,13 +196,17 @@ interface DiffApi {
 /** 由 diff 或 all 入口提供比较。普通 wad 入口无需包含比较算法。 */
 export async function createDiff(wasm: Wasm) {
   const rt = await load<DiffApi>(wasm, 'wad_diff', WadFormatError);
-  return function diff(old: WadSnapshot, next: WadSnapshot, paths: readonly string[] = []): WadDirectoryDiff {
+  return function diff(old: WadSnapshot, next: WadSnapshot, paths?: string | readonly string[] | null): WadDirectoryDiff {
     const left = snapshots.get(old), right = snapshots.get(next);
     if (!left || !right) throw new TypeError('请传入由当前模块导出的 WAD 快照');
     const focus = new Map<string, bigint>();
-    for (const path of paths) {
+    const selected = typeof paths === 'string' ? [paths] : paths;
+    for (const path of selected ?? []) {
       rt.put(encoder.encode(path));
       focus.set(path, BigInt.asUintN(64, rt.api.wad_hash()));
+    }
+    if (selected != null && !focus.size) {
+      return Object.freeze({ entries: Object.freeze([]), missingPaths: Object.freeze([]) });
     }
     const missing = new Set(focus.values());
     rt.put(left, right);

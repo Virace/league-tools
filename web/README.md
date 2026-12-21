@@ -28,15 +28,15 @@ npm pack ./web --ignore-scripts
 | `bin` | BIN、事件名称哈希 | `createBin` | 22,086 | 10,766 | 9,435 |
 | `wpk` | WPK 目录及选定媒体 | `createWpk` | 28,962 | 13,596 | 11,806 |
 | `bnk` | 媒体 BNK 的 DIDX、DATA 与旧版恢复 | `createBnk` | 47,891 | 23,484 | 20,738 |
-| `graph` | 已知事件 ID 和事件 BNK | `createGraph` | 55,310 | 26,697 | 23,457 |
-| `events` | BIN、名称哈希和一组事件图 | `createEvents` | 69,569 | 33,503 | 29,092 |
+| `graph` | 已知事件 ID 和事件 BNK | `createGraph` | 55,595 | 26,838 | 23,545 |
+| `events` | BIN、名称哈希和一组事件图 | `createEvents` | 69,854 | 33,661 | 29,207 |
 | `media` | WPK、媒体 BNK、WEM | `createMedia` | 62,887 | 29,442 | 25,790 |
 | `wad` | WAD 目录、快照、条目和子块窗口 | `createWad` | 62,235 | 29,719 | 25,964 |
 | `diff` | WAD 读取和目录比较 | `createWad` + `createDiff` | 68,110 | 32,338 | 28,163 |
-| `audio` | 事件及媒体 | `createEvents` + `createMedia` | 110,426 | 51,540 | 44,641 |
-| `all` | 事件、媒体、WAD 及目录比较 | `createEvents` + `createMedia` + `createWad` + `createDiff` | 158,540 | 73,148 | 62,292 |
+| `audio` | 事件及媒体 | `createEvents` + `createMedia` | 110,715 | 51,661 | 44,725 |
+| `all` | 事件、媒体、WAD 及目录比较 | `createEvents` + `createMedia` + `createWad` + `createDiff` | 158,829 | 73,256 | 62,492 |
 | `wad+wpk` | 自选，已知 WAD 中的 WPK 路径和 ID | `createWad` + `createWpk` | 77,395 | 36,515 | 31,180 |
-| `events+wpk+wad` | 自选，从 WAD 内的 BIN 与事件库查询 WPK | `createEvents` + `createWpk` + `createWad` | 129,074 | 60,442 | 51,577 |
+| `events+wpk+wad` | 自选，从 WAD 内的 BIN 与事件库查询 WPK | `createEvents` + `createWpk` + `createWad` | 129,362 | 60,580 | 51,660 |
 
 单线程 Wasm 使用 talc 分配内存，以 `spin::Mutex` 保护实例内的同步输入和输出缓冲区。独立的 `bin`、`wem` 及两者的组合按 `no_std` 构建。共享内存目标保留标准分配器和线程局部缓冲区。读取同一批 151 份媒体目录、14,520 条媒体后，`all` 的线性内存为 246 页（每页 64 KiB），与上轮相同。
 
@@ -64,6 +64,7 @@ try {
 ```
 
 - `mapEvents` 返回按输入排列的简表。未命中为 `undefined`，命中但没有引用时为空列表。引用可包含 Stop 等动作的目标。
+- `EventResult.missingBanks` 逐目标边列出缺失引用的 `bank`、`actionId`、`targetId`、`bankId` 和可选 `bankType`。`mediaSources` 逐媒体边列出 `bank`、`objectId`、`mediaId`，含结构引用。两者保留原序和同号来源，用 `edgeIndex` 回查 `edges` 与 `edgeBanks`。声明来源不决定物理文件。更新时请配套替换 JS 和 Wasm。
 - `resolveEvent` 提供带来源的详细诊断。`resolvePlayback` 返回原始 `resolution`、播放分支 `play`、`controlOnly`、`nestedEvents`、`unresolvedEvents` 和 `companions`。控制分支与资源位置分开处理。用 `missingMedia` 指定缺少物理位置的候选以复查配套库。只向图中加入当前范围内的库，详见[播放证据](../docs/native_audio_migration.md#从事件到可播放候选)。
 - `addBank` 按调用顺序保留来源，同名会报错。等待加载完成后再查询。`objects(name)` 和 `prefetch(name)` 返回投影视图及已核对的 Sound 声明，不会改变内部图。
 - BIN 和 WPK 默认严格。传 `{ strict: false }` 后须检查 `complete` 和 `diagnostics`，源本身的短读、版本变化或回调异常仍会中断操作。
@@ -100,7 +101,7 @@ async function readOriginal(
 
 `name` 使用 WAD 逻辑路径，例如 `DATA/FINAL/Champions/Aatrox.wad.client`。也可传 `subchunktoc` 指定已解压的块表。类型 0 直接换算区间，类型 4 按块读取并校验命中的块。类型 1、3 整条解压。`decompress(codec, bytes, expectedSize)` 由应用提供，返回等长的 `Uint8Array` 或 Promise。无压缩数据无需解压器。宿主可以给单次分配、传输和缓存设置上限。
 
-`findEntries` 和 `findMedia` 保留所有匹配。重复哈希或媒体 ID 会让唯一查询报错，请选择当前目录中的具体记录。WAD 核心报告的格式和校验错误用 `WadFormatError` 区分。区间读取和解压回调抛出的异常保留原对象。`readWem(record, 12)` 最多读取前 12 字节。Wwise 125 错位库会扫描 DATA，读取前检查 `recoveryIssues`。`matchWem(id, fragment, sources)` 接受命名目录的 `Map`，保留同号候选，只有 `exact` 计入 `matches`。`hash_only` 也不算完全匹配。
+`findEntries` 和 `findMedia` 保留所有匹配。重复哈希或媒体 ID 会让唯一查询报错，请选择当前目录中的具体记录。主入口导出的 `FormatError` 用于核心格式错误，单文件入口使用 `LeagueTools.FormatError`。WAD 使用其子类 `WadFormatError`。区间读取和解压回调抛出的异常保留原对象。`readWem(record, 12)` 最多读取前 12 字节。Wwise 125 错位库会扫描 DATA，读取前检查 `recoveryIssues`。`matchWem(id, fragment, sources)` 接受命名目录的 `Map`，保留同号候选，只有 `exact` 计入 `matches`。`hash_only` 也不算完全匹配。
 
 远端适配器负责固定清单、把逻辑区间映射到传输块、核对响应与原件摘要、复用块缓存。不要将短读补零。若 HTTP Range 被忽略，须在读取整包前拒绝响应。浏览器可能无法读取跨域的 `Content-Range`，需要独立的区间校验依据，或由能够验证该响应头的宿主处理。应用可以在 `readAt` 内用 `AbortSignal` 取消，拒绝的 Promise 会释放对应的挂起请求。
 
@@ -149,7 +150,7 @@ console.log(report.entries, report.missingPaths);
 
 快照的 `files` 是按原序展开的只读记录，`wadSignature(record)` 可从模块导入。快照不持有源或活动句柄，关闭后仍可比较。请将同一 JS 模块实例生成的原始快照传给 `diff`，复制或跨 Worker 传递后的对象没有关联的目录字节。单文件版 `diff.inline.js` 的 `LeagueTools.open()` 提供 `{ wad, diff }`。
 
-路径列表省略或为空时比较全部哈希。两侧均无记录的指定路径列入 `missingPaths`。每组 `oldSections` 和 `newSections` 保留重复记录和原序，判定时忽略顺序和存储位置。状态为 `added`、`removed`、`changed` 或 `unchanged`。签名一致仅说明[所比较的目录字段](../docs/formats_wad.md#比较只读目录)一致。
+省略路径或传 `undefined`、`null` 时比较全部哈希。`[]` 表示空集，字符串表示单个路径。两侧均无记录的指定路径列入 `missingPaths`。每组 `oldSections` 和 `newSections` 保留重复记录和原序，判定时忽略顺序和存储位置。状态为 `added`、`removed`、`changed` 或 `unchanged`。签名一致仅说明[所比较的目录字段](../docs/formats_wad.md#比较只读目录)一致。
 
 ## 单文件离线使用
 

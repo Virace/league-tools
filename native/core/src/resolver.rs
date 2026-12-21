@@ -19,6 +19,8 @@ pub struct EventResult {
     pub edges: Vec<(u32, &'static str, u32)>,
     pub sources: Vec<usize>,
     pub edge_banks: Vec<(usize, Option<usize>)>,
+    /// 未能匹配显式 Bank 身份的目标边下标、Bank ID 和类型。
+    pub missing_banks: Vec<(usize, u32, Option<u32>)>,
     pub ambiguous_banks: Vec<(u32, Vec<usize>)>,
 }
 
@@ -196,6 +198,11 @@ impl Traversal {
                     continue;
                 }
                 Target::Missing => {
+                    if let Some(bank) = action.bank_id {
+                        trace
+                            .missing_banks
+                            .push((trace.edges.len(), bank, action.bank_type));
+                    }
                     trace.missing_ids.push(action.target);
                     None
                 }

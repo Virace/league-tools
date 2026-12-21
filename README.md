@@ -28,6 +28,8 @@ BNK、WPK 的 `read_wem(record, limit=12)` 可按需读取文件头。同号媒�
 WAD 和 WPK 接管输入流并在退出时关闭。WPK 只关闭自己的条目流，外层 WAD 要保持打开。
 类型 0 按范围读取，类型 4 按块校验、解压，每个窗口缓存最近两块。类型 1、3 打开时整条解压。
 关闭或原位重建 WAD 后，旧条目和窗口失效。重建后请从新目录重新选取。
+处理不可信输入时可统一捕获 `league_tools.FormatError`（继承 `ValueError`），涵盖 WAD、BIN、WPK、BNK 和 HIRC 解析错误。原有的具体格式异常仍可单独捕获。来源回调异常原样传播，请勿用宽泛的 `ValueError` 判断文件损坏。HIRC 的格式异常同时兼容 `NativeHIRCError`，重复库名和缺失文件不属于格式错误。
+
 需在关闭后比较两份包时，分别用 `wad.snapshot()` 导出[只读目录](docs/formats_wad.md#比较只读目录)，再调用 `old.diff(new)`。比较保留重复记录，无需读取文件正文。
 `wad.read_entry(entry)` 返回整个条目的逻辑字节并检查类型 4 的所有块。不同条目流可并发读取，同一 WPK 请串行使用。
 

@@ -16,7 +16,7 @@ use std::path::PathBuf;
 pyo3::create_exception!(
     league_tools.formats.wad.parser,
     WADFormatError,
-    PyValueError,
+    crate::FormatError,
     "WAD 目录、条目、校验或解压失败。"
 );
 
@@ -160,6 +160,8 @@ pub(crate) struct WadFile {
     reader: Option<BufReader<File>>,
     position: Option<u64>,
     #[pyo3(get)]
+    requested_bytes: u64,
+    #[pyo3(get)]
     end: u64,
 }
 
@@ -169,6 +171,7 @@ impl WadFile {
             .reader
             .as_mut()
             .ok_or_else(|| io::Error::other("WAD 已关闭"))?;
+        self.requested_bytes = self.requested_bytes.saturating_add(bytes.len() as u64);
         // 目录和嵌套 WPK 都会连续读几个小字段。读失败后下一次必须重新定位。
         match self.position.take() {
             Some(pos) if offset == pos => {}
@@ -187,6 +190,33 @@ impl WadFile {
 
 #[pymethods]
 impl WadFile {
+    /// 仅在持有 WAD 锁时调用。Windows 的 CRT 描述符接管副本，不能交出原句柄。
+    fn fstat(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let file = self
+            .reader
+            .as_ref()
+            .ok_or_else(|| PyValueError::new_err("WAD 已关闭"))?
+            .get_ref();
+        let os = py.import("os")?;
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            Ok(os.call_method1("fstat", (file.as_raw_fd(),))?.unbind())
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::{AsRawHandle, IntoRawHandle};
+            let copy = file.try_clone()?;
+            let fd = py
+                .import("msvcrt")?
+                .call_method1("open_osfhandle", (copy.as_raw_handle() as usize, 0))?;
+            let _ = copy.into_raw_handle();
+            let result = os.call_method1("fstat", (&fd,));
+            os.call_method1("close", (fd,))?;
+            Ok(result?.unbind())
+        }
+    }
+
     fn read_at<'py>(
         &mut self,
         py: Python<'py>,
@@ -258,6 +288,7 @@ impl WadDirectory {
                 reader: Some(BufReader::with_capacity(16 * 1024, file)),
                 end,
                 position: Some(end),
+                requested_bytes: 0,
             };
             let source = FileSource::new(&mut reader, None);
             let (result, _) = source.finish(ready(Directory::open(&source))?)?;

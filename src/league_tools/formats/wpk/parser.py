@@ -17,7 +17,7 @@ from league_tools.core.section import MediaArchive, WemFile
 from league_tools.formats.wad.parser import _LocalWadWindow
 
 
-class WPKError(Exception):
+class WPKError(_native.FormatError):
     """WPK 文件解析错误的基类。"""
 
 

@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import InitVar, dataclass
 from functools import partial
 from pathlib import Path
+from typing import NamedTuple
 
 from league_tools import _native
 from league_tools.core.binary import BinaryReader
@@ -92,6 +93,13 @@ class _LocalWadWindow(EntryWindow):
         self._local = None
 
 
+class FileIdentity(NamedTuple):
+    dev: int
+    ino: int
+    size: int
+    mtime_ns: int
+
+
 class WAD(WadHeaderAnalyzer):
     """持有输入流，支持并发读取不同条目。原位重建后需重新选取条目。"""
 
@@ -105,6 +113,7 @@ class WAD(WadHeaderAnalyzer):
         subchunktoc: bytes | None = None,
     ) -> None:
         self._read_lock = threading.RLock()
+        self._concurrent_read: Callable[[int, int], bytes] | None = None
         self._logical_name = name
         if isinstance(data, (str, os.PathLike)):
             self._open_path(data)
@@ -139,17 +148,41 @@ class WAD(WadHeaderAnalyzer):
         """借用提供 size 和 read_at 的区间源，不要求本地文件或完整下载。
 
         name 可为客户端逻辑路径，如 data/final/champions/aatrox.wad.client。
+        仅当来源显式声明 concurrent_reads=True 时并发调用 read_at。
         也可直接传入已解压的 subchunktoc。源提供 version 时会检查版本一致性。
         """
-        return cls(
+        wad = cls(
             EntryWindow.from_source(source),
             name=name or getattr(source, "name", None),
             subchunktoc=subchunktoc,
         )
+        if getattr(source, "concurrent_reads", False) is True:
+            wad._concurrent_read = source.read_at
+        return wad
+
+    @property
+    def file_identity(self) -> FileIdentity | None:
+        """查询当前打开的本地句柄。借用的来源返回 None。"""
+        with self._read_lock:
+            self._validate_source()
+            if self._source_path is None:
+                return None
+            stat = self._data.fstat()
+            return FileIdentity(
+                stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+            )
+
+    @property
+    def requested_bytes(self) -> int | None:
+        """当前本地句柄累计请求字节数，含目录和重复读取。"""
+        with self._read_lock:
+            self._validate_source()
+            return self._data.requested_bytes if self._source_path is not None else None
 
     def close(self) -> None:
         """关闭持有的文件流或借用区间源的窗口，所有条目窗口随之失效。"""
         with self._read_lock:
+            self._concurrent_read = None
             super().close()
 
     def _read(self) -> None:
@@ -254,7 +287,7 @@ class WAD(WadHeaderAnalyzer):
     def _read_at(
         self, offset: int, length: int, *, entry: WADSection | None = None
     ) -> bytes:
-        """仅在共享游标定位和读取期间持锁，解压和输出在锁外执行。"""
+        """共享游标串行访问。无游标来源在锁外读取，返回后复核归属。"""
         with self._read_lock:
             if entry is not None:
                 self._validate_entry(entry)
@@ -268,10 +301,24 @@ class WAD(WadHeaderAnalyzer):
                 raise ValueError("WAD 数据越界")
             if self._source_path is not None:
                 return self._data.read_at(offset, length)
-            self._data.seek(offset, 0)
-            data = self._data.bytes(length)
-            if not isinstance(self._data.buffer, EntryWindow):
-                self._validate_source()
+            read = self._concurrent_read
+            if read is None:
+                self._data.seek(offset, 0)
+                data = self._data.bytes(length)
+                if not isinstance(self._data.buffer, EntryWindow):
+                    self._validate_source()
+        if read is not None:
+            # 保留本次回调的强引用。关闭或换版可以先完成，但旧结果不能交付。
+            data = read(offset, length) if length else b""
+            with self._read_lock:
+                if entry is None:
+                    self._validate_source()
+                else:
+                    self._validate_entry(entry)
+            if len(data) != length:
+                raise OSError(
+                    f"区间长度不符 @ {offset}，请求 {length}，收到 {len(data)}"
+                )
         if len(data) != length:
             raise EOFError("WAD 数据截断")
         return data if isinstance(data, bytes) else bytes(data)

@@ -3,12 +3,29 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, NamedTuple
 
 from league_tools import _native
 
 from .section.hierarchy import Action
+
+
+class MissingBankRef(NamedTuple):
+    edge_index: int
+    bank: str
+    action_id: int
+    target_id: int
+    bank_id: int
+    bank_type: int | None
+
+
+class MediaSource(NamedTuple):
+    edge_index: int
+    bank: str
+    object_id: int
+    media_id: int
+
 
 if TYPE_CHECKING:
     from .native_hirc import NativeBank
@@ -31,6 +48,28 @@ class EventResult:
     # 每条边的起点与终点 Bank，和 edges 按下标对应。未确定的终点为 None。
     edge_banks: tuple[tuple[str, str | None], ...] = ()
     ambiguous_banks: tuple[tuple[int, tuple[str, ...]], ...] = ()
+    _missing_refs: tuple[tuple[int, int, int | None], ...] = field(
+        default=(), repr=False
+    )
+
+    @property
+    def missing_banks(self) -> tuple[MissingBankRef, ...]:
+        """按目标边顺序返回缺失的显式引用，不含同身份歧义或库内缺对象。"""
+        return tuple(
+            MissingBankRef(
+                i, self.edge_banks[i][0], self.edges[i][0], self.edges[i][2], key, kind
+            )
+            for i, key, kind in self._missing_refs
+        )
+
+    @property
+    def media_sources(self) -> tuple[MediaSource, ...]:
+        """每条媒体边的声明来源，不对同号媒体去重。"""
+        return tuple(
+            MediaSource(i, self.edge_banks[i][0], obj, media)
+            for i, (obj, role, media) in enumerate(self.edges)
+            if role == "media"
+        )
 
 
 @dataclass(frozen=True, slots=True)

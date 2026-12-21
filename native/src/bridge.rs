@@ -123,20 +123,29 @@ impl PyBank {
     }
 }
 
+fn hirc_error(py: Python<'_>, name: &str, detail: String) -> PyErr {
+    crate::bnk::format_error(
+        py,
+        "league_tools.formats.bnk.native_hirc",
+        "HIRCFormatError",
+        format!("{name}: {detail}"),
+    )
+}
+
 #[pyfunction]
-fn read_bank(reader: &Bound<'_, PyAny>) -> PyResult<PyBank> {
+fn read_bank(reader: &Bound<'_, PyAny>, name: &str) -> PyResult<PyBank> {
     let source = PySource::new(reader)?;
     source
         .run(bnk::read_bank(&source))?
         .map(PyBank::from)
-        .map_err(PyValueError::new_err)
+        .map_err(|e| hirc_error(reader.py(), name, e))
 }
 
 #[pyfunction]
-fn bank_from_bytes(py: Python<'_>, data: &[u8]) -> PyResult<PyBank> {
+fn bank_from_bytes(py: Python<'_>, data: &[u8], name: &str) -> PyResult<PyBank> {
     py.detach(|| ready(bnk::read_bank(&data)))?
         .map(PyBank::from)
-        .map_err(PyValueError::new_err)
+        .map_err(|e| hirc_error(py, name, e))
 }
 
 // 仅用于调用方手工构造的 NativeBank。读取过文件的图始终使用原始 Rust 句柄。

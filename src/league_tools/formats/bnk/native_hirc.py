@@ -31,6 +31,14 @@ class NativeHIRCError(Exception):
     """BNK 中的事件对象或其来源无法确认。"""
 
 
+class HIRCFormatError(NativeHIRCError, _native.FormatError):
+    """输入字节无法解析为事件图。"""
+
+
+class HIRCFileNotFoundError(FileNotFoundError, NativeHIRCError):
+    """保留旧的路径入口异常兼容性。"""
+
+
 class PrefetchRef(NamedTuple):
     """事件库内一条 Sound 的预加载声明，不能据此推断媒体是否完整。"""
 
@@ -142,15 +150,12 @@ def _prefetch(handle: _native.Bank) -> tuple[PrefetchRef, ...]:
 
 def _parse(source: DataSource, name: str) -> _native.Bank:
     """仅借用调用者的流。路径由本次调用打开并关闭，内存字节可直接交给 Rust。"""
-    try:
-        if isinstance(source, bytes):
-            return _native.bank_from_bytes(source)
-        with BinaryReader(
-            source, close_source=isinstance(source, (str, PathLike))
-        ) as reader:
-            return _native.read_bank(reader)
-    except ValueError as exc:
-        raise NativeHIRCError(f"{name}: {exc}") from exc
+    if isinstance(source, bytes):
+        return _native.bank_from_bytes(source, name)
+    with BinaryReader(
+        source, close_source=isinstance(source, (str, PathLike))
+    ) as reader:
+        return _native.read_bank(reader, name)
 
 
 class NativeHIRC:
@@ -215,7 +220,7 @@ class NativeHIRC:
         try:
             handle = _parse(path, path.name)
         except FileNotFoundError as exc:
-            raise NativeHIRCError(f"文件不存在: {path}") from exc
+            raise HIRCFileNotFoundError(*exc.args, exc.filename) from exc
         self.add_bank(NativeBank._from_handle(path.name, str(path), handle))
 
     @staticmethod

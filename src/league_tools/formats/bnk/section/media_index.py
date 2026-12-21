@@ -4,7 +4,7 @@ from league_tools import _native
 from league_tools.core.section import SectionNoIdBNK, WemFile
 
 
-class DIDXFormatError(Exception):
+class DIDXFormatError(_native.FormatError):
     """DIDX 长度或记录格式无效。"""
 
 

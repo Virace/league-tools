@@ -7,6 +7,8 @@ from . import _native as _native
 from .core.window import EntryWindow, RangeSource
 from .logging_control import disable_logging, enable_logging, is_logging_enabled
 
+FormatError = _native.FormatError
+
 if TYPE_CHECKING:
     from .formats.bin.parser import BIN
     from .formats.bnk.native_hirc import NativeHIRC
@@ -58,6 +60,7 @@ __all__ = [
     "AudioMapping",
     "EntryWindow",
     "EventResult",
+    "FormatError",
     "MappingAnalyzer",
     "NativeHIRC",
     "PlaybackResult",

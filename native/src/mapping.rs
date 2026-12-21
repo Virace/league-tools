@@ -248,6 +248,7 @@ fn project<'py>(
             as_names(result.sources)?.into_any(),
             owners.into_any(),
             PyTuple::new(py, ambiguous)?.into_any(),
+            PyTuple::new(py, result.missing_banks)?.into_any(),
         ],
     )?)
 }

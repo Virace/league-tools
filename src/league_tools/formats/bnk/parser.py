@@ -14,7 +14,7 @@ from .section import BKHD
 logger = logging.getLogger(__name__)
 
 
-class BNKError(Exception):
+class BNKError(_native.FormatError):
     """BNK 解析错误的基类。"""
 
 
@@ -94,12 +94,12 @@ class BNK(MediaArchive):
             region = self._directory.plain_range(
                 item.id, item.offset, item.length, count
             )
-            if region is None:
-                return self._directory.recover(
-                    self._data, item.id, item.offset, item.length, count
-                )
         except (OverflowError, ValueError) as exc:
             raise BNKFormatError(str(exc)) from exc
+        if region is None:
+            return self._directory.recover(
+                self._data, item.id, item.offset, item.length, count
+            )
         offset, size = region
         self._data.seek(offset, 0)
         data = self._data.bytes(size)

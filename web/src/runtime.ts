@@ -85,6 +85,10 @@ export class Input {
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 export const encoder = new TextEncoder();
 
+export class FormatError extends Error {
+  override readonly name: string = 'FormatError';
+}
+
 /** 只读绑定协议。游戏文件本身全部交给 Rust。 */
 export class Cursor {
   private readonly view: DataView;
@@ -127,7 +131,7 @@ interface Abi {
 }
 
 export class Runtime<T> {
-  constructor(readonly api: T & Abi, private readonly failure: new (message: string) => Error = Error) {}
+  constructor(readonly api: T & Abi, private readonly failure: new (message: string) => Error = FormatError) {}
 
   /** 一次调用中所有输入都会先复制到 Wasm，调用者持有的视图不会被内存增长影响。 */
   put(...parts: Uint8Array[]): void {

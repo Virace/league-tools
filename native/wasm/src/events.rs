@@ -190,6 +190,12 @@ fn write_event(out: &mut Out, r: resolver::EventResult) {
     for i in r.sources {
         out.count(i);
     }
+    out.count(r.missing_banks.len());
+    for (edge, bank, kind) in r.missing_banks {
+        out.count(edge);
+        out.num(bank);
+        out.opt(kind);
+    }
     out.count(r.ambiguous_banks.len());
     for (id, choices) in r.ambiguous_banks {
         out.num(id);

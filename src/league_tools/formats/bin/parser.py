@@ -17,7 +17,7 @@ _Music = tuple[list[str], list[tuple[int, str]]]
 _Group = tuple[list[_Unit], _Music | None]
 
 
-class BINFormatError(ValueError):
+class BINFormatError(_native.FormatError):
     """PROP 或音频声明损坏。"""
 
 

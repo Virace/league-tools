@@ -46,6 +46,7 @@ async function inline(name, profile) {
   const contents = `
     import bytes from './dist/${name}.wasm';
     import { instantiate, ${factories.join(', ')} } from './src/index.ts';
+    export { FormatError } from './src/index.ts';
     export async function open() {
       const instance = await instantiate(bytes);
       return { ${bindings.join(', ')} };

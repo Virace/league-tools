@@ -103,12 +103,16 @@ class WADSnapshot:
         return self._directory.find_entries(path_hash, {}, WADSnapshotEntry)
 
     def diff(
-        self, other: WADSnapshot, *, paths: Iterable[str] = ()
+        self, other: WADSnapshot, *, paths: Iterable[str] | None = None
     ) -> WADDirectoryDiff:
-        """比较两份目录。未指定路径时返回所有哈希，包括未变化的组。"""
+        """比较两份目录。None 比较全部哈希，空集合不比较，字符串表示单个路径。"""
         if isinstance(paths, str):
             paths = (paths,)
-        focus = {path: _native.wad_hash(path) for path in paths}
+        focus = {
+            path: _native.wad_hash(path) for path in (() if paths is None else paths)
+        }
+        if paths is not None and not focus:
+            return WADDirectoryDiff((), ())
         groups = self._directory.diff(
             other._directory, set(focus.values()), WADSectionSignature, WADSectionDiff
         )

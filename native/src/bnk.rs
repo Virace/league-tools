@@ -6,6 +6,14 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
+/// 仅转换核心返回的格式错误。PySource 保留的宿主异常先经 ? 原样返回。
+pub(crate) fn format_error(py: Python<'_>, module: &str, class: &str, detail: String) -> PyErr {
+    py.import(module)
+        .and_then(|m| m.getattr(class))
+        .and_then(|cls| cls.call1((detail,)))
+        .map_or_else(|e| e, PyErr::from_value)
+}
+
 type HeaderFields = (
     u32,
     u32,
@@ -94,7 +102,7 @@ impl BnkDirectory {
     ) -> PyResult<Option<(u64, usize)>> {
         self.0
             .plain_range(&Media { id, offset, length }, limit)
-            .map_err(PyValueError::new_err)
+            .map_err(crate::FormatError::new_err)
     }
 
     fn recover(
@@ -116,7 +124,14 @@ impl BnkDirectory {
         let source = PySource::new(reader)?;
         source
             .run(self.0.read_wem(&source, index, limit))?
-            .map_err(PyValueError::new_err)
+            .map_err(|detail| {
+                format_error(
+                    reader.py(),
+                    "league_tools.formats.bnk.parser",
+                    "BNKFormatError",
+                    detail.to_string(),
+                )
+            })
     }
 }
 
@@ -148,7 +163,7 @@ fn bnk_directory(reader: &Bound<'_, PyAny>) -> PyResult<BnkDirectory> {
 #[pyfunction]
 fn bnk_header(data: &[u8]) -> PyResult<HeaderFields> {
     Ok(fields(
-        &bnk::parse_header(data).map_err(PyValueError::new_err)?,
+        &bnk::parse_header(data).map_err(crate::FormatError::new_err)?,
     ))
 }
 
@@ -168,7 +183,14 @@ fn bnk_data(reader: &Bound<'_, PyAny>, id: u32, offset: u32, length: u32) -> PyR
     let source = PySource::new(reader)?;
     source
         .run(Media { id, offset, length }.read_data(&source))?
-        .map_err(PyValueError::new_err)
+        .map_err(|e| {
+            format_error(
+                reader.py(),
+                "league_tools.formats.bnk.section.media_data",
+                "DATAFormatError",
+                e,
+            )
+        })
 }
 
 #[pyfunction]
@@ -176,7 +198,7 @@ fn bnk_hirc_125(reader: &Bound<'_, PyAny>, start: u64, size: u32) -> PyResult<(V
     let source = PySource::new(reader)?;
     source
         .run(bnk::read_hirc_125(&source, start, size))?
-        .map_err(PyValueError::new_err)
+        .map_err(crate::FormatError::new_err)
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
