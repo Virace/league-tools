@@ -1,5 +1,8 @@
 [package]
 name = "league-tools-media"
 version = "0.1.0"
+description = "Wwise prefetch declarations and WEM prefix comparison"
+license.workspace = true
+repository.workspace = true
 edition = "2021"
 publish = false

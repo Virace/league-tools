@@ -15,10 +15,7 @@ def valorant_sample(request: pytest.FixtureRequest) -> tuple[NativeHIRC, dict]:
     if not root.is_absolute():
         root = Path(request.config.rootpath) / root
     root /= "valorant"
-    files = [
-        root / name
-        for name in ("SB_Weapons_Base.bnk", "layer-reference.json")
-    ]
+    files = [root / name for name in ("SB_Weapons_Base.bnk", "layer-reference.json")]
     missing = [str(path) for path in files if not path.is_file()]
     if missing:
         reason = "缺少本地 VALORANT 样本：" + ", ".join(missing)
@@ -33,7 +30,7 @@ def valorant_sample(request: pytest.FixtureRequest) -> tuple[NativeHIRC, dict]:
 
 
 def test_valorant_layer_children_match_wwiser(
-    valorant_sample: tuple[NativeHIRC, dict]
+    valorant_sample: tuple[NativeHIRC, dict],
 ) -> None:
     hirc, reference = valorant_sample
     bank = next(iter(hirc.banks.values()))
@@ -48,13 +45,11 @@ def test_valorant_layer_children_match_wwiser(
 
 
 def test_valorant_layer_event_media_match_wwiser(
-    valorant_sample: tuple[NativeHIRC, dict]
+    valorant_sample: tuple[NativeHIRC, dict],
 ) -> None:
     hirc, reference = valorant_sample
     expected = reference["event_to_file_ids"]
-    actual = (
-        AudioEventMapper(list(expected), hirc).build_mapping().forward_mapping
-    )
+    actual = AudioEventMapper(list(expected), hirc).build_mapping().forward_mapping
     assert actual == expected
     bank = next(iter(hirc.banks.values()))
     direct = AudioEventMapper.map_banks(list(expected), {bank.filename: bank.path})

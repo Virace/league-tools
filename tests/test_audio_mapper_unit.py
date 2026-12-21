@@ -1,8 +1,19 @@
 from __future__ import annotations
 
-from league_tools.formats.bnk.section.HIRC import Action, Event, RanSeqCntr, Sound, SwitchCntr
+from league_tools.formats.bnk.section.HIRC import (
+    Action,
+    Event,
+    RanSeqCntr,
+    Sound,
+    SwitchCntr,
+)
+
 from league_tools.formats.bnk.native_hirc import NativeBank, NativeHIRC
-from league_tools.tools.audio_mapper import AudioEventMapper, AudioMapping, MappingAnalyzer
+from league_tools.tools.audio_mapper import (
+    AudioEventMapper,
+    AudioMapping,
+    MappingAnalyzer,
+)
 from league_tools.utils.hash import str_fnv_32
 
 

@@ -4,10 +4,10 @@ from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from league_tools.formats.bin.parser import BIN
     from league_tools.formats.bin.models import StringHash
-    from league_tools.formats.bnk.parser import BNK
+    from league_tools.formats.bin.parser import BIN
     from league_tools.formats.bnk.native_hirc import NativeHIRC
+    from league_tools.formats.bnk.parser import BNK
     from league_tools.formats.wad.parser import WAD, WadHeaderAnalyzer
     from league_tools.formats.wpk.parser import WPK
 
@@ -21,7 +21,7 @@ _EXPORTS = {
     "WPK": "league_tools.formats.wpk.parser",
 }
 
-__all__ = ["BIN", "StringHash", "BNK", "NativeHIRC", "WAD", "WadHeaderAnalyzer", "WPK"]
+__all__ = ["BIN", "BNK", "WAD", "WPK", "NativeHIRC", "StringHash", "WadHeaderAnalyzer"]
 
 
 def __getattr__(name):

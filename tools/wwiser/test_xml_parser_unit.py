@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from xml_parser import MultiRootXmlParser
 
 
@@ -56,14 +55,20 @@ def test_iter_roots_filter_and_filter_exception(tmp_path: Path) -> None:
 
     parser = MultiRootXmlParser()
 
-    filtered = list(parser.iter_roots(xml_path, filter_func=lambda attrs: attrs.get("filename") == "keep"))
+    filtered = list(
+        parser.iter_roots(
+            xml_path, filter_func=lambda attrs: attrs.get("filename") == "keep"
+        )
+    )
     assert [root.get("filename") for root in filtered] == ["keep"]
 
     # 过滤函数异常应被吞掉并视为不匹配，不影响整体流程
     skipped = list(
         parser.iter_roots(
             xml_path,
-            filter_func=lambda _attrs: (_ for _ in ()).throw(RuntimeError("bad filter")),
+            filter_func=lambda _attrs: (_ for _ in ()).throw(
+                RuntimeError("bad filter")
+            ),
         )
     )
     assert skipped == []

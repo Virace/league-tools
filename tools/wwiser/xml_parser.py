@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # @Author  : Virace
 # @Email   : Virace@aliyun.com
 # @Site    : x-item.com
@@ -7,9 +6,13 @@
 # @Update  : 2025/5/4 8:15
 # @Detail  :
 
+import logging
+from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import Dict, Optional, Generator, Callable, Union
+
 from lxml import etree
+
+logger = logging.getLogger(__name__)
 
 
 class MultiRootXmlParser:
@@ -32,10 +35,10 @@ class MultiRootXmlParser:
 
     def iter_roots(
         self,
-        xml_path: Union[str, Path],
-        filter_func: Optional[Callable[[Dict], bool]] = None,
-        chunk_size: Optional[int] = None,
-        parser_options: Optional[Dict] = None,
+        xml_path: str | Path,
+        filter_func: Callable[[dict], bool] | None = None,
+        chunk_size: int | None = None,
+        parser_options: dict | None = None,
     ) -> Generator[etree._Element, None, None]:
         """迭代处理XML文件中的所有根节点
 
@@ -59,10 +62,15 @@ class MultiRootXmlParser:
             return
 
         # 大文件分块处理
-        yield from self._process_large_file(xml_path, filter_func, chunk_size, parser_options)
+        yield from self._process_large_file(
+            xml_path, filter_func, chunk_size, parser_options
+        )
 
     def _process_small_file(
-        self, xml_path: Path, filter_func: Optional[Callable[[Dict], bool]], parser_options: Dict
+        self,
+        xml_path: Path,
+        filter_func: Callable[[dict], bool] | None,
+        parser_options: dict,
     ) -> Generator[etree._Element, None, None]:
         """处理小型XML文件
 
@@ -96,10 +104,12 @@ class MultiRootXmlParser:
 
             # 情况3: 根节点包含多个<root>子元素
             for child in root:
-                if child.tag == "root" and self._should_process_node(child, filter_func):
+                if child.tag == "root" and self._should_process_node(
+                    child, filter_func
+                ):
                     yield child
 
-        except Exception:
+        except etree.XMLSyntaxError:
             # 常规方法失败，回退到分块处理
             yield from self._process_large_file(
                 xml_path, filter_func, self.default_chunk_size, parser_options
@@ -108,9 +118,9 @@ class MultiRootXmlParser:
     def _process_large_file(
         self,
         xml_path: Path,
-        filter_func: Optional[Callable[[Dict], bool]],
+        filter_func: Callable[[dict], bool] | None,
         chunk_size: int,
-        parser_options: Dict,
+        parser_options: dict,
     ) -> Generator[etree._Element, None, None]:
         """分块处理大型XML文件
 
@@ -155,13 +165,15 @@ class MultiRootXmlParser:
 
                     try:
                         root_elem = etree.fromstring(root_bytes, parser=parser)
-                    except Exception:
+                    except etree.XMLSyntaxError:
                         root_elem = None
 
-                    if root_elem is not None and self._should_process_node(root_elem, filter_func):
+                    if root_elem is not None and self._should_process_node(
+                        root_elem, filter_func
+                    ):
                         yield root_elem
 
-    def _find_root_start(self, buffer: bytes) -> Optional[tuple]:
+    def _find_root_start(self, buffer: bytes) -> tuple | None:
         """在缓冲区中寻找根节点的开始
 
         :param buffer: 数据缓冲区
@@ -178,7 +190,7 @@ class MultiRootXmlParser:
         new_buffer = buffer[start_pos:]
         return (new_buffer, True, new_buffer)
 
-    def _find_root_end(self, buffer: bytes, root_data: bytes) -> Optional[tuple]:
+    def _find_root_end(self, buffer: bytes, root_data: bytes) -> tuple | None:
         """在缓冲区中寻找根节点的结束
 
         :param buffer: 数据缓冲区
@@ -195,19 +207,18 @@ class MultiRootXmlParser:
         new_buffer = buffer[end_pos:]
 
         # 解析根节点
-        root_elem = None
         try:
             root_elem = etree.fromstring(
-                complete_root_data, parser=etree.XMLParser(**self.default_parser_options)
+                complete_root_data,
+                parser=etree.XMLParser(**self.default_parser_options),
             )
-        except Exception:
-            # 解析失败，跳过此节点
-            pass
+        except etree.XMLSyntaxError:
+            root_elem = None
 
         return (new_buffer, False, b"", root_elem)
 
     def _should_process_node(
-        self, node: etree._Element, filter_func: Optional[Callable[[Dict], bool]]
+        self, node: etree._Element, filter_func: Callable[[dict], bool] | None
     ) -> bool:
         """判断是否应处理某个节点
 
@@ -220,6 +231,8 @@ class MultiRootXmlParser:
         try:
             return filter_func(node.attrib)
         except Exception:
+            # 过滤器是外部回调，失败仅跳过当前节点。
+            logger.debug("XML 节点过滤失败", exc_info=True)
             return False
 
 

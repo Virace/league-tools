@@ -20,10 +20,10 @@ from league_tools import (
     compare_wem,
     inspect_wem,
     match_wem,
-    RustBackendError,
-    get_backend,
-    is_rust_available,
-    set_backend,
+    EventResult,
+    PlaybackResult,
+    EntryWindow,
+    RangeSource,
     enable_logging,
     disable_logging,
     is_logging_enabled,
@@ -32,28 +32,13 @@ from league_tools import (
 
 运行时 HIRC 统一使用 NativeHIRC。参阅[单事件和按需读取](native_audio_migration.md)及[预加载声明与 WEM 配对](audio_mapping.md#预加载声明与-wem-配对)。
 
-### 选择加速后端
+### 3.0 的运行方式
 
-从 2.2.0 起，默认 `auto` 优先使用 Rust，扩展不可用或输入需要回退时使用 Python。`python` 跳过加速扩展。
-如果批处理必须使用 Rust，在首次使用加速功能前选择 `rust`。以下示例让调用方明确获知失败原因。
+Python 包内的 `_native` 扩展与 [Web](../web/README.md) 使用同一套 Rust 核心。Python 目标平台没有匹配的 wheel 时需从源码编译，见[构建与验证原生包](development_testing.md#构建与验证原生包)。需要基于纯 Python 运行的旧项目可先固定 `league-tools==2.3.0`。
 
-```python
-from league_tools import AudioEventMapper, RustBackendError, set_backend
-
-try:
-    set_backend("rust")
-    result = AudioEventMapper.map_banks(["Play_Test"], {"sfx": "sfx_events.bnk"})
-except RustBackendError as exc:
-    raise SystemExit(f"无法用 Rust 完成映射：{exc}") from exc
-```
-
-也可在启动进程前设置 `LEAGUE_TOOLS_BACKEND`。设为 `rust` 时，缺少扩展会在导入包时就报错。
-若要在应用内捕获加载错误，保留默认环境并在 `try` 中调用 `set_backend("rust")`。
-API 可覆盖环境变量的初始值，首次使用加速功能后只能重复设置相同模式。切换模式请另开进程。
-
-`get_backend()` 返回配置值。`auto` 下，同一批输入的不同操作可能使用不同实现。
-`is_rust_available()` 会尝试导入扩展，即使在 `python` 模式下也可主动探测。它不锁定配置，也不保证具体输入能由 Rust 处理。
-支持范围见[原生加速限制](development_testing.md#构建与验证原生加速包)。
+- `WAD.from_source(source, name=...)` 从按偏移供数的[区间源](formats_wad.md#区间源与条目窗口)建立目录，`open_entry` 返回可定位的 `EntryWindow`。
+- `NativeHIRC.resolve_event` 保留原始动作和诊断。`resolve_playback` 同时返回可播放分支、嵌套事件及控制动作证据。已解析的内部图只读。
+- `AudioEventMapper.map_banks` 直接构建双向引用简表。需要查看对象时保留 `NativeHIRC` 图，再用 `build_mapping()`。
 
 ## 2. 四种格式最小示例
 
@@ -67,7 +52,7 @@ wpk = WPK("path/to/audio.wpk")
 wem_files = wpk.extract_files()
 
 # BNK: 提取内嵌 WEM 文件
-bnk = BNK("path/to/events.bnk")
+bnk = BNK("path/to/audio.bnk")
 bnk_wem_files = bnk.extract_files()
 
 # WAD: 按已知资源路径提取
@@ -90,9 +75,9 @@ audio_groups = bin_file.data
 from league_tools import WAD, WADBuilder
 
 # 从零创建 WAD
-WADBuilder() \
-    .add("plugins/demo/config.json", b'{"enabled": true}') \
-    .save("demo.wad.client")
+WADBuilder().add("plugins/demo/config.json", b'{"enabled": true}').save(
+    "demo.wad.client"
+)
 
 # 打开已有 WAD，替换其中的文件（output 省略则覆盖源文件）
 wad = WAD("path/to/archive.wad.client")

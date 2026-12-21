@@ -6,11 +6,9 @@
 
 只生成双向映射时，调用 `AudioEventMapper.map_banks(events_input, banks)`。第一个参数接受已解析的 `BIN` 或事件名列表，第二个参数按来源名称组织完整 BNK，可以混用路径、字节和可定位的二进制流。读取从流开头开始，调用方负责关闭自己的流。不同 Bank 的相同对象 ID 分开处理，跨库 Play 只跟随唯一匹配的显式引用。返回的 `AudioMapping` 不依赖输入流或原生图。
 
-已有可修改的图时，使用 `AudioEventMapper(events_input, hirc).build_mapping()`。每次都按当前图计算，追加 Bank 或修改动作后可重新调用。两种方式都合并同名事件可达的引用媒体，不展开仅用于结构归属的分支。单条事件的播放、诊断和消歧见[接口说明](native_audio_migration.md)。
+已有图时使用 `AudioEventMapper(events_input, hirc).build_mapping()`，追加 Bank 后可重新调用。直接映射和已有图查询共用 Rust 求解器。批量结果合并同名事件可达的引用媒体，保留停止等控制动作引用的目标，不展开仅用于结构归属的分支。已解析的图只读，修改 Python 投影视图不会改变后续查询。
 
-从 2.2.0 起，若批量映射必须使用 Rust，请在首次使用加速功能前[选择 `rust` 模式](api_basics.md#选择加速后端)，然后调用 `map_banks()`。
-例如，一个库缺少 HIRC 时，默认的 `auto` 会在 Python 图上完成混合求解，`rust` 则抛出 `RustBackendError`。
-`NativeHIRC` 的名称并不表示当前启用了 Rust。可编辑图的 `build_mapping()` 和详细查询始终按 Python 对象的当前状态求解。
+播放查询请用 `graph.resolve_playback(event_id, bank=path)`。结果分别提供原始诊断、播放分支、纯控制与嵌套事件证据。核对物理位置后可附上 `missing_media` 查找配套库证据。详见[来源、播放与消歧](native_audio_migration.md#从事件到可播放候选)。
 
 对应的常见对象关系如下。
 
@@ -40,13 +38,14 @@ source_id == <source_id>.wem
 from league_tools import AudioEventMapper
 
 mapping, refs = AudioEventMapper.map_banks_with_prefetch(
-    [], {"sfx": "sfx_events.bnk"}  # 也可以传 BIN 或事件名列表
+    [],
+    {"sfx": "sfx_events.bnk"},  # 也可以传 BIN 或事件名列表
 )
 media_ids = {ref.media_id for ref in refs["sfx"]}
 ```
 
-该入口与 `map_banks` 共用一次解析和相同的后端约束，额外按输入库名返回声明。
-已有可编辑图时直接调用 `hirc.banks[name].prefetch_refs()`，读取当前图，无需再打开事件库。
+该入口在构建双向映射的同一次解析中额外按输入库名返回声明。
+已有图时可调用 `hirc.banks[name].prefetch_refs()`，直接读取 Rust 图中的声明。
 两者都按库内顺序保留每个 Sound 的 `sound_id`、`media_id`、`stream_type`、事件库 `version` 和 `bank_id`。
 多个 Sound 可以指向同一媒体。按库和具体目录位置归并，不能跨库仅按 ID 去重。
 
@@ -306,8 +305,8 @@ Event → Action → MusicSwitchContainer → MusicRandomContainer → MusicSegm
 from league_tools import BIN, NativeHIRC, AudioEventMapper, MappingAnalyzer
 
 # 加载文件
-bin_file = BIN('skin0.bin')
-hirc = NativeHIRC.from_bnk('events.bnk')
+bin_file = BIN("skin0.bin")
+hirc = NativeHIRC.from_bnk("events.bnk")
 
 # 创建映射器并构建映射
 mapper = AudioEventMapper(bin_file, hirc)
@@ -324,11 +323,7 @@ print(f"事件 Play_vo_Aurora_Move1 包含音频: {sounds}")
 ### 方式2: 使用事件名称列表（更灵活）
 ```python
 # 只处理特定的事件
-vo_events = [
-    "Play_vo_Annie_Move1",
-    "Play_vo_Annie_Attack1",
-    "Play_vo_Annie_Death"
-]
+vo_events = ["Play_vo_Annie_Move1", "Play_vo_Annie_Attack1", "Play_vo_Annie_Death"]
 
 # 直接使用事件名称列表
 mapper = AudioEventMapper(vo_events, hirc)
@@ -340,13 +335,13 @@ print(f"成功处理了 {len(mapping.get_all_event_names())} 个事件")
 ```python
 # 处理VO事件
 vo_events = ["Play_vo_Annie_Move1", "Play_vo_Annie_Attack1"]
-hirc_vo = NativeHIRC.from_bnk('annie_base_vo_events.bnk')
+hirc_vo = NativeHIRC.from_bnk("annie_base_vo_events.bnk")
 mapper_vo = AudioEventMapper(vo_events, hirc_vo)
 mapping_vo = mapper_vo.build_mapping()
 
 # 处理SFX事件
 sfx_events = ["Play_sfx_Annie_Q", "Play_sfx_Annie_W"]
-hirc_sfx = NativeHIRC.from_bnk('annie_base_sfx_events.bnk')
+hirc_sfx = NativeHIRC.from_bnk("annie_base_sfx_events.bnk")
 mapper_sfx = AudioEventMapper(sfx_events, hirc_sfx)
 mapping_sfx = mapper_sfx.build_mapping()
 
@@ -360,7 +355,7 @@ combined_mapping = mapping_vo.merge_with(mapping_sfx)
 analyzer = MappingAnalyzer(combined_mapping)
 
 # 文件覆盖率分析
-actual_files = ['123456', '789012', '345678', '246810']
+actual_files = ["123456", "789012", "345678", "246810"]
 coverage = analyzer.analyze_file_coverage(actual_files)
 print(f"覆盖率: {coverage['coverage_rate']:.1f}%")
 print(f"未分类文件: {len(coverage['uncategorized_files'])} 个")
@@ -401,7 +396,7 @@ print(f"平均每事件音频数: {stats['avg_sounds_per_event']}")
 ### 🎯 灵活输入支持
 - **BIN文件模式**: 自动遍历 `data → bank_units → events` 提取所有事件
 - **字符串数组模式**: 直接传入事件名称列表，自动计算项目当前事件哈希
-- **向后兼容**: 现有代码无需修改
+- 保留映射与统计接口。后端选择和已解析图的编辑规则见[迁移说明](native_audio_migration.md)。
 
 ### 🔄 映射合并功能
 - **merge_with()**: 合并多个AudioMapping实例
@@ -461,7 +456,7 @@ has_sound = mapping.has_sound_id(123456)
 has_event = mapping.has_event_name("Play_vo_Annie_Move1")
 
 # 获取所有ID
-all_sounds = mapping.get_all_sound_ids()     # Set[int]
+all_sounds = mapping.get_all_sound_ids()  # Set[int]
 all_events = mapping.get_all_event_names()  # Set[str]
 ```
 
@@ -500,18 +495,18 @@ combined = mapping1.merge_with(mapping2)
 
 ### 文件覆盖率分析
 ```python
-actual_files = ['123456', '789012', '345678', '246810']
+actual_files = ["123456", "789012", "345678", "246810"]
 coverage = analyzer.analyze_file_coverage(actual_files)
 
 # 返回结果:
 {
-    "total_files": 4,           # 总文件数
-    "categorized_count": 3,     # 已分类文件数
-    "uncategorized_count": 1,   # 未分类文件数
-    "coverage_rate": 75.0,      # 覆盖率百分比
-    "uncategorized_files": [246810],      # 未分类文件列表
-    "mapping_not_exist": [],              # 映射中存在但实际不存在的文件
-    "categorized_files": [123456, 789012, 345678]  # 已分类文件列表
+    "total_files": 4,  # 总文件数
+    "categorized_count": 3,  # 已分类文件数
+    "uncategorized_count": 1,  # 未分类文件数
+    "coverage_rate": 75.0,  # 覆盖率百分比
+    "uncategorized_files": [246810],  # 未分类文件列表
+    "mapping_not_exist": [],  # 映射中存在但实际不存在的文件
+    "categorized_files": [123456, 789012, 345678],  # 已分类文件列表
 }
 ```
 
@@ -521,12 +516,12 @@ complexity = analyzer.analyze_event_complexity()
 
 # 返回结果:
 {
-    "total_events": 150,        # 总事件数
-    "simple_events": 120,       # 简单事件数（包含1个音频文件）
-    "complex_events": 30,       # 复杂事件数（包含多个音频文件）
-    "avg_sounds_per_event": 2.0, # 平均每事件音频数
-    "max_sounds_per_event": 8,   # 最多音频数的事件
-    "min_sounds_per_event": 1    # 最少音频数的事件
+    "total_events": 150,  # 总事件数
+    "simple_events": 120,  # 简单事件数（包含1个音频文件）
+    "complex_events": 30,  # 复杂事件数（包含多个音频文件）
+    "avg_sounds_per_event": 2.0,  # 平均每事件音频数
+    "max_sounds_per_event": 8,  # 最多音频数的事件
+    "min_sounds_per_event": 1,  # 最少音频数的事件
 }
 ```
 
@@ -536,12 +531,12 @@ reuse = analyzer.analyze_sound_reuse()
 
 # 返回结果:
 {
-    "total_sounds": 230,        # 总音频数
-    "unique_sounds": 180,       # 独占音频数（只被1个事件使用）
-    "reused_sounds": 50,        # 重用音频数（被多个事件使用）
-    "avg_events_per_sound": 1.3, # 平均每音频被多少事件使用
-    "max_events_per_sound": 5,   # 最多被5个事件使用
-    "min_events_per_sound": 1    # 最少被1个事件使用
+    "total_sounds": 230,  # 总音频数
+    "unique_sounds": 180,  # 独占音频数（只被1个事件使用）
+    "reused_sounds": 50,  # 重用音频数（被多个事件使用）
+    "avg_events_per_sound": 1.3,  # 平均每音频被多少事件使用
+    "max_events_per_sound": 5,  # 最多被5个事件使用
+    "min_events_per_sound": 1,  # 最少被1个事件使用
 }
 ```
 

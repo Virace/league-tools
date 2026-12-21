@@ -34,17 +34,8 @@ wheels = [
 
 [[package]]
 name = "league-tools"
-version = "2.3.0"
+version = "3.0.0"
 source = { editable = "." }
-dependencies = [
-    { name = "xxhash" },
-    { name = "zstd", marker = "python_full_version < '3.14'" },
-]
-
-[package.optional-dependencies]
-zstd = [
-    { name = "zstd" },
-]
 
 [package.dev-dependencies]
 benchmark = [
@@ -53,24 +44,22 @@ benchmark = [
 dev = [
     { name = "pytest" },
     { name = "tomli", marker = "python_full_version < '3.11'" },
+    { name = "xxhash" },
+    { name = "zstd", marker = "python_full_version < '3.14'" },
 ]
 reference = [
     { name = "lxml" },
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "xxhash", specifier = ">=3.7.0" },
-    { name = "zstd", marker = "python_full_version < '3.14'", specifier = ">=1.5.7.2" },
-    { name = "zstd", marker = "extra == 'zstd'", specifier = ">=1.5.7.2" },
-]
-provides-extras = ["zstd"]
 
 [package.metadata.requires-dev]
 benchmark = [{ name = "psutil", specifier = ">=7.2.2" }]
 dev = [
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2" },
+    { name = "xxhash", specifier = ">=3.7.0" },
+    { name = "zstd", marker = "python_full_version < '3.14'", specifier = ">=1.5.7.2" },
 ]
 reference = [{ name = "lxml", specifier = ">=6.2.1" }]
 

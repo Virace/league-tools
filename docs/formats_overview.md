@@ -1,6 +1,13 @@
 # 文件格式说明文档总览
 
-本项目支持解析英雄联盟游戏中使用的四种主要文件格式，每种格式都有其特定的用途和特点。
+Python 和 [Web](../web/README.md) 共享 Rust 格式核心。Python 提供 WAD 写入和重建，Web 只读。
+
+| 入口 | 输入与生命周期 |
+| --- | --- |
+| WAD、BNK、WPK | 接管传入的文件流，使用上下文管理器。读取条目窗口时外层 WAD 必须保持打开。 |
+| WAD.from_source | 借用固定版本的区间源，关闭 WAD 只关闭适配窗口。 |
+| NativeHIRC.from_stream、AudioEventMapper.map_banks | 从头借用可定位流，返回后图和映射不依赖流。 |
+| Web | 宿主持有 Blob、内存或异步区间源，按需提供通用解压。用完目录、事件图和窗口应调用 `close()`。 |
 
 快速上手与顶层 API 请先看：[API 基础用法](api_basics.md)
 
@@ -108,21 +115,21 @@ from league_tools.formats import BIN, BNK, NativeHIRC, WAD, WPK
 from league_tools.tools import AudioEventMapper
 
 # 1. 解析BIN文件获取事件信息
-bin_file = BIN('annie_base.bin')
+bin_file = BIN("annie_base.bin")
 
 # 2. 默认推荐：直接解析 events.bnk 的音频事件结构
-hirc = NativeHIRC.from_bnk('annie_base_vo_events.bnk')
+hirc = NativeHIRC.from_bnk("annie_base_vo_events.bnk")
 
 # 3. 构建事件-音频映射
 mapper = AudioEventMapper(bin_file, hirc)
 mapping = mapper.build_mapping()
 
 # 4. 从WAD文件中提取资源
-wad = WAD('game_data.wad')
-wad.extract(['path/to/audio/file.bnk'], 'extracted/')
+wad = WAD("game_data.wad")
+wad.extract(["path/to/audio/file.bnk"], "extracted/")
 
 # 5. 处理WPK音频包
-wpk = WPK('audio_pack.wpk')
+wpk = WPK("audio_pack.wpk")
 wem_files = wpk.extract_files()
 ```
 
@@ -133,7 +140,7 @@ wem_files = wpk.extract_files()
 ```python
 try:
     # 文件解析操作
-    parser = FileParser('file.ext')
+    parser = FileParser("file.ext")
 except FileFormatSpecificHeaderError:
     # 处理文件头错误（通常表示格式不匹配）
     pass

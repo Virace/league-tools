@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 # @Author  : Virace
 # @Email   : Virace@aliyun.com
 # @Site    : x-item.com
@@ -9,7 +8,4 @@
 
 from .binary import BinaryReader, BinaryWriter
 
-__all__ = [
-    'BinaryReader',
-    'BinaryWriter'
-]
+__all__ = ["BinaryReader", "BinaryWriter"]

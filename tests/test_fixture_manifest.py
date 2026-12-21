@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 
-
 def _load_manifest(fixture_root: Path) -> dict:
     manifest_path = fixture_root / "manifest.json"
     if not manifest_path.exists():

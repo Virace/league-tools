@@ -1,22 +1,38 @@
 [package]
 name = "league-tools-native"
 version = "0.1.0"
+description = "Python bindings for the shared league-tools resource and audio core"
+license.workspace = true
+repository.workspace = true
 edition = "2021"
 publish = false
 
 [workspace]
-members = ["media"]
+members = ["core", "media", "wasm"]
 resolver = "2"
+
+[workspace.package]
+license = "GPL-3.0-only"
+repository = "https://github.com/Virace/league-tools"
 
 [lib]
 name = "_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+league-tools-core = { path = "core", features = ["writer"] }
 league-tools-media = { path = "media" }
 pyo3 = { version = "=0.29.0", features = ["abi3-py310"] }
+flate2 = "1.1"
+zstd = { version = "0.13", default-features = false }
 
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
+
+[profile.web]
+inherits = "release"
+opt-level = "z"
+panic = "abort"
+strip = true

@@ -129,7 +129,7 @@ def main() -> None:
     start = perf_counter_ns()
     results = [_champion(api, path, times, args.verify, args.direct) for path in paths]
     times["total"] = perf_counter_ns() - start
-    # auto 模式在首次使用加速功能时才加载扩展。
+    # 记录实际导入位置，便于与 2.3.0 的独立安装对照。
     report["native"] = getattr(
         sys.modules.get("league_tools._native"), "__file__", None
     )

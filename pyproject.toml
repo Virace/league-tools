@@ -1,13 +1,10 @@
 [project]
 name = "league-tools"
-version = "2.3.0"
-description = "WAD、BIN、BNK、WPK文件简单处理"
+version = "3.0.0"
+description = "基于 Rust 的 WAD、BIN、BNK、WPK 文件处理与音频事件查询"
 authors = [{ name = "Virace", email = "Virace@aliyun.com" }]
 keywords = ["league", "wad", "bnk"]
-dependencies = [
-    "xxhash>=3.7.0",
-    "zstd>=1.5.7.2; python_version < '3.14'",
-]
+dependencies = []
 readme = "README.md"
 license = {file = "LICENSE"}
 classifiers = [
@@ -17,14 +14,10 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3 :: Only",
-    "Operating System :: OS Independent",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
 ]
 requires-python = ">= 3.10"
-
-[project.optional-dependencies]
-zstd = [
-    "zstd>=1.5.7.2",
-]
 
 [project.urls]
 homepage = "https://github.com/Virace/league-tools"
@@ -34,14 +27,24 @@ documentation = "https://github.com/Virace/league-tools/blob/package/docs/api_ba
 
 
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["maturin==1.16.0"]
+build-backend = "maturin"
 
 [tool.maturin]
 manifest-path = "native/Cargo.toml"
 python-source = "src"
 module-name = "league_tools._native"
 bindings = "pyo3"
+locked = true
+exclude = [
+    "src/league_tools/**/test.py",
+    "src/league_tools/**/*.json",
+    "src/league_tools/**/*.pyz",
+    "src/league_tools/**/*.pkl",
+    "src/league_tools/**/*.xml",
+    { path = "**/*.pyd", format = "sdist" },
+    { path = "**/*.so", format = "sdist" },
+]
 
 [[tool.uv.index]]
 name = "testpypi"
@@ -55,47 +58,23 @@ reference = ["lxml>=6.2.1"]
 dev = [
     "tomli>=2; python_version < '3.11'",
     "pytest>=9.0.3",
+    "xxhash>=3.7.0",
+    "zstd>=1.5.7.2; python_version < '3.14'",
 ]
 
 [tool.uv]
 managed = true
+# 可编辑安装也要在绑定或共享核心变更后重建，避免测试加载上一次编译的扩展。
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "native/Cargo.toml" },
+    { file = "native/Cargo.lock" },
+    { file = "native/*/Cargo.toml" },
+    { file = "native/src/**/*.rs" },
+    { file = "native/core/src/**/*.rs" },
+    { file = "native/media/src/**/*.rs" },
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
-
-[tool.hatch.metadata]
-allow-direct-references = true
-
-[tool.hatch.build.targets.sdist]
-exclude = [
-    "native/target/**",
-    "**/*.pyd",
-    "**/*.so",
-    "*.json",
-    ".temp/**",
-    ".ai_memory/**",
-    ".github/**",
-    "data/**",
-    "dist/**",
-    "docs/**",
-    "manual_tests/**",
-    "tools/**",
-    "**/*.pyz",
-    "**/*.pkl",
-    "**/*.xml",
-    "raw/**",
-    "scripts/**",
-    "tests/**",
-]
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/league_tools"]
-exclude = [
-    "**/*.pyd",
-    "**/*.so",
-    "**/*.pyz",
-    "**/*.pkl",
-    "**/*.xml",
-    "*.json",
-]

@@ -16,7 +16,7 @@ jobs:
       ref: ${{ github.sha }}
 
   test:
-    name: Test and Build (${{ matrix.python }})
+    name: Test sources and build from sdist (${{ matrix.python }})
     strategy:
       matrix:
         python: ["3.10", "3.15"]
@@ -39,11 +39,11 @@ jobs:
         run: uv lock --check
 
       - name: Run tests
-        run: uv run --python ${{ matrix.python }} pytest -q
+        run: uv run --locked --python ${{ matrix.python }} pytest -q
 
       - name: Verify developer XML reader
         if: matrix.python == '3.15'
         run: uv run --locked --group reference pytest -q tools/wwiser
 
-      - name: Build distributions
-        run: uv build
+      - name: Build sdist and compile wheel from it
+        run: uv build --python ${{ matrix.python }}

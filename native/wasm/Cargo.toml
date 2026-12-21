@@ -1,0 +1,27 @@
+[package]
+name = "league-tools-wasm"
+version = "0.1.0"
+description = "Read-only WebAssembly bindings for league-tools"
+license.workspace = true
+repository.workspace = true
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["events"]
+archives = ["league-tools-core/archives"]
+bin = []
+graph = ["archives"]
+events = ["bin", "graph"]
+wem = []
+wpk = ["archives"]
+bnk = ["archives"]
+media = ["wpk", "bnk", "wem"]
+wad = ["archives"]
+diff = ["wad"]
+
+[dependencies]
+league-tools-core = { path = "../core", default-features = false, features = ["web-allocator"] }

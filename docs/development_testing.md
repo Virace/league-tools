@@ -2,81 +2,81 @@
 
 本文面向项目开发者，目标是让“改完代码后做完整验证”可重复、可追溯。
 
+与 RiotManifest 联合开发时，每次开始或恢复工作都要查看同级 `../PyManifest` 的 HEAD、近期相关提交和本地改动。内部共用 PyManifest 文档区的 `specs/joint-development.md`，从本仓根目录执行 `python "$HOME/.agents/scripts/resolve_project_document_root.py" --project ../PyManifest` 定位文档根。涉及[区间源与条目窗口](formats_wad.md#区间源与条目窗口)时，用双方当前开发版核对真实读取、缓存和关闭行为，并更新共用记录。独立构建与使用本库无需安装 RiotManifest。双库组合测试由调用方示例维护，使用两份 wheel 按同级 `../PyManifest/docs/TESTING.md` 中的「双库离线验证」运行。它覆盖跨清单目录比较、BIN 回填和输出保护，不进入本仓依赖或默认测试集。
+
 ## 0. 开发环境（Windows / WSL）
 
-项目在 Windows 与 WSL 共享工作区时，不建议共用同一个虚拟环境。
+3.0 由 Maturin 构建。安装 Rust 工具链、平台 C/C++ 编译器和 uv。使用本平台的原生工具和已有虚拟环境，Windows 与 WSL 各自使用独立的构建目录和 Python 环境。标准 CPython 3.10 起支持，开发默认 3.15。先检查现有环境的解释器与项目固定的版本是否一致。版本不一致时使用下文的隔离安装命令。
 
-WSL 下建议直接使用原生 `uv`：
-
-```bash
-uv sync
-uv run pytest -q
+```powershell
+uv lock --check
+uv run --no-project --python 3.15 --with ruff ruff check .
+uv run --no-project --python 3.15 --with ruff ruff format --check .
+cargo fmt --manifest-path native/Cargo.toml --all --check
+cargo clippy --manifest-path native/Cargo.toml --locked --workspace --all-targets -- -D warnings
+cargo clippy --manifest-path native/Cargo.toml --locked -p league-tools-wasm --target wasm32-unknown-unknown --all-features -- -D warnings
 ```
+
+全仓 Ruff 检查包括 `.github/scripts`、`tools/wwiser` 和文档中的 Python 示例。最后一条 Clippy 命令用于 Web 改动，需要安装 `wasm32-unknown-unknown` 目标。
 
 ## 1. 适用范围
 
-- 单元测试（纯逻辑/解析器行为）
-- 联合测试（基于真实提取样本）
-- 完整链路测试（`WAD -> BIN -> events.bnk/audio.bnk/WPK -> 事件映射 -> WEM`）
+- Python 包的常规测试和独立安装验证。
+- 真实样本的 WAD、BIN、events.bnk、audio.bnk、WPK、事件映射及所选 WEM 全链路。
+- Web 的独立事件查询、按区间读取和单文件离线调用。参阅 [Web 构建及验证](../web/README.md)。
 
-比较已安装 wheel 的处理速度与输出一致性，见[音频性能基准与 Rust 实验设计](audio_performance.md)。基准读取本机英文客户端的默认皮肤，不改变下文的样本验收要求。
+### 构建与验证原生包
 
-### 构建与验证原生加速包
+`uv build` 构建 sdist 并从中生成平台 wheel。直接构建当前工作树的 wheel 可调用 Maturin。标准 Python 包导入时加载 `league_tools._native`。3.0 不提供通用 wheel 或后端开关。
 
-`uv build` 使用 Hatchling 构建通用 wheel 和 sdist。原生 wheel 使用同一份 Python 源码和 `native/Cargo.lock`。PR 检查与发布共用 [native-wheels.yml](../.github/workflows/native-wheels.yml)，每个架构在对应的运行器上构建一次，并用 CPython 3.10 和 3.15 分别安装、导入扩展和运行测试。
+```powershell
+uv build --python 3.15
+# 只需要本机 wheel 时
+uv run --no-project --python 3.15 --with maturin==1.16.0 maturin build --locked --release --out dist
+```
+
+PR 检查与发布共用 [native-wheels.yml](../.github/workflows/native-wheels.yml)，每种架构在对应的运行器上构建一次，在 CPython 3.10 和 3.15 分别验证。Windows 开发机的本地验证仅覆盖本机平台。
 
 | 平台 | 架构 | 构建方式 |
 | --- | --- | --- |
 | Windows | x64 | Rust MSVC |
-| Linux | x86_64、aarch64 | Maturin 和 Zig，manylinux2014（glibc 2.17+） |
-| macOS | Intel、Apple Silicon | 分别在 Intel 和 ARM64 主机上构建 |
+| Linux | x86_64、aarch64 | Maturin 和 Zig，manylinux2014 |
+| macOS | Intel、Apple Silicon | 对应架构的 Rust 工具链 |
 
-Windows 和 macOS 可在仓库根目录使用以下构建命令。
-
-```powershell
-cargo fmt --manifest-path native/Cargo.toml --all --check
-cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
-uv run --no-project --python 3.15 --with maturin==1.16.0 maturin build --locked --release --out dist
-```
-
-Linux 上将最后一条命令替换为以下命令。未覆盖 musl 的原生包，相关环境可使用通用 wheel。
+Linux 发布构建使用以下命令。
 
 ```bash
 uv run --no-project --python 3.15 --with 'maturin[zig]==1.16.0' --with 'ziglang==0.15.2' maturin build --locked --release --zig --compatibility manylinux2014 --out dist
 ```
 
-maturin 会提醒默认构建后端是 Hatchling。显式调用 maturin 才生成带 `league_tools._native` 的平台 wheel。请从安装目录核对模块来源，避免把源码回退当成原生加速。以下 PowerShell 示例中，`$wheel` 指向本次构建的原生 wheel。
+### 隔离 wheel 验证
+
+以下 PowerShell 示例选择本次构建的 Windows x64 包。`--only-group dev` 只安装测试依赖，`--with` 加入指定 wheel，`python -I` 隔离当前目录和用户安装的包。真实样本按后文附加参数。已有其他版本的 `.venv` 时，无需切换或替换它。
 
 ```powershell
+$wheel = (Get-Item -LiteralPath './dist/league_tools-3.0.0-cp310-abi3-win_amd64.whl').FullName
 foreach ($py in '3.10','3.15') {
-    uv run --isolated --no-project --python $py --with $wheel --with pytest --with tomli python -I -c "import league_tools as lt; lt.set_backend('rust'); print(lt.__file__)"
+    uv run --isolated --locked --only-group dev --python $py --with $wheel python -I -c "import league_tools as lt; print(lt.__file__, lt._native.__file__)"
     if ($LASTEXITCODE) { throw '未加载原生模块' }
-    uv run --isolated --no-project --python $py --with $wheel --with pytest --with tomli python -I -m pytest -q tests
+    uv run --isolated --locked --only-group dev --python $py --with $wheel python -I -m pytest -q tests
     if ($LASTEXITCODE) { throw '安装包验证失败' }
 }
 ```
 
-可编辑安装从 `src/league_tools` 导入。若该目录放有本地构建的 `_native.pyd`，需在改动 Rust 后重新构建并更新该文件。它不入库，通用包也不包含它。要验证缺少扩展的行为，单独安装通用 wheel。要比较两种实现，可在同一个原生 wheel 上分别启动进程设置 `LEAGUE_TOOLS_BACKEND=python` 和 `LEAGUE_TOOLS_BACKEND=rust`。
+与项目解释器一致时，可在开发环境用 `uv run --locked pytest -q`。可编辑安装从 `src/league_tools` 导入，Rust 文件变更后须重新编译扩展。若磁盘上仍是旧扩展，使用对应环境的 `uv pip install --python <解释器路径> --no-deps --reinstall-package league-tools -e .`，重新启动进程核对导入路径。
 
-后端选择和查询见 [README](../README.md#选择加速后端)。默认测试会启动独立进程，使用已有 BNK 测试数据验证三种模式和缺少 HIRC 的混合输入。强制 Rust 需要满足以下条件，触发回退时会抛出 `RustBackendError`，即使设置了格式解析选项 `strict=False` 也一样。
+### 性能和 Web
 
-- WAD 按哈希查询需要尚未通过 `wad.files` 展开的 v3.4 有序目录，哈希须为 64 位无符号整数。
-- WPK 批量解析需要可缓存的非空目录前缀，按物理顺序排列，前缀条目使用数值型 WEM 文件名。单条目录没有此前缀。
-- BIN 的 EVENTS 和单条事件哈希需要普通 ASCII 名称。
-- HIRC 解码要求每个库有一个可解码的 HIRC 区块。直接映射要求至少一个库，事件哈希须为 32 位无符号整数。
+`scripts/benchmark_audio.py` 对同版本英文客户端默认皮肤运行完整链路。默认先建图，`--direct` 直接映射两份 BNK。两种调用分别加 `--verify` 核对完整摘要，避免将校验和序列化计入耗时。输出包含解释器、版本、包与扩展路径。历史对照在独立目录安装 2.3.0，见[音频性能实测](audio_performance.md)。
 
-只需 Python 详细诊断时可在新进程用 `auto` 或 `python` 复查。强制 Rust 遇到原生解码失败会保留原始异常，不再运行 Python 解析器重建错误位置。
-
-直接映射的限制也适用于 `map_banks_with_prefetch`。可编辑图的 `prefetch_refs()` 读取当前 Python 对象。
-原生扩展的 Sound 判定和 WEM 字节核对复用 [league-tools-media](../native/media/src/lib.rs)，通用包保留 Python 实现。
-Rust 调用方可直接依赖 `native/media`，传入已解析的 Sound 字段、媒体前缀和实际长度，无需 PyO3。
-已安装 wasm32 目标时，可单独检查该库的构建，不生成网页绑定。
+Web 需要 `wasm32-unknown-unknown` 目标。构建会列出每种入口的原始、gzip、Brotli 和单文件大小。`verify` 复用现有 VALORANT 样本及 wwiser 参考文件。
 
 ```powershell
-cargo build --locked --release --manifest-path native/Cargo.toml --target wasm32-unknown-unknown -p league-tools-media
+cargo clippy --manifest-path native/Cargo.toml --locked -p league-tools-wasm --all-features --target wasm32-unknown-unknown --profile web -- -D warnings
+npm --prefix web ci --ignore-scripts
+npm --prefix web run build
+npm --prefix web run verify
 ```
-
-真实样本基准 `scripts/benchmark_audio.py` 默认走可编辑图，添加 `--direct` 后走 `AudioEventMapper.map_banks`。两条路径均可带 `--verify` 核对相同的完整摘要，直接映射只在校验时额外读取对象图。输出的 `native` 字段记录扩展路径，纯 Python 为 `null`。
 
 ## 2. 约束与前置条件
 
@@ -125,7 +125,7 @@ uv run pytest -q \
 
 ### 3.3 完整链路测试（推荐，优先级最高）
 
-已有样本需保留时，把 --fixture-output 指向任务专用的新目录并传 --fixture-no-clean --fixture-keep-temp。提取与两个验收文件使用同一输出目录。英文客户端传 --fixture-locale en_US。已有低版本 .venv 时按 README 先设置独立的 UV_PROJECT_ENVIRONMENT。
+已有样本需保留时，把 --fixture-output 指向任务专用的新目录并传 --fixture-no-clean --fixture-keep-temp。提取与两个验收文件使用同一输出目录。英文客户端传 --fixture-locale en_US。已有不同版本的 .venv 时，把下面的 pytest 参数接在[隔离 wheel 验证](#隔离-wheel-验证)的命令后。
 
 让 pytest 在会话启动前自动提取真实样本，然后执行联合测试：
 

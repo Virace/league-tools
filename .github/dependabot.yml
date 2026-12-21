@@ -11,19 +11,14 @@ updates:
       timezone: "Asia/Shanghai"
     open-pull-requests-limit: 5
     groups:
-      runtime-dependencies:
-        patterns:
-          - "xxhash"
-          - "zstd"
-        update-types:
-          - "minor"
-          - "patch"
       development-dependencies:
         patterns:
           - "psutil"
           - "pytest"
           - "lxml"
           - "tomli"
+          - "xxhash"
+          - "zstd"
         update-types:
           - "minor"
           - "patch"

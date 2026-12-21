@@ -1,4 +1,70 @@
-# 音频处理性能与 Rust 实验设计
+# 音频处理性能
+
+## 3.0 第二轮优化　WPK 目录和首条 WEM
+
+2026-12-21，Windows x64、CPython 3.15.3、英文客户端 16.22.8348910。用[基准脚本](../scripts/benchmark_audio.py)读取 173 位英雄默认皮肤。首版为 `3af44c7`，上轮为改用 Rust 打开本地 WAD 的版本，本轮在同一文件句柄上直接解析未压缩的 WPK 目录，集中存储解码后的文件名，并在 Windows 上恢复与 Python `open` 相同的共享方式。压缩条目、外部流和远程区间源继续通过条目窗口取数。
+
+三个 wheel 分开安装。文件缓存预热后固定同一逻辑处理器，每个入口每版预热一次，轮换新进程顺序测 12 轮。下表为整批耗时的中位数。WPK 合计包含 `WPK(wad.open_entry(entry))` 和 `wpk.read_wem(wpk.files[0].id)`，每轮先相加再取中位数。
+
+| 操作 | 3.0 首版 | 上轮 | 本轮 |
+| --- | ---: | ---: | ---: |
+| 单独打开 346 个 WAD | 60.21 ms | 45.43 ms | 45.26 ms |
+| 直接映射时打开 WAD 并定位条目 | 78.31 ms | 53.43 ms | 55.22 ms |
+| 直接映射时打开 WPK 目录 | 13.37 ms | 11.42 ms | 7.75 ms |
+| 展开 `files` 并按 ID 读首条 WEM | 9.06 ms | 11.09 ms | 11.12 ms |
+| 直接映射中的 WPK 合计 | 22.43 ms | 22.49 ms | 18.85 ms |
+| 建图后映射中的 WPK 合计 | 22.89 ms | 22.82 ms | 18.88 ms |
+| 直接映射全链路 | 200.71 ms | 161.19 ms | 157.93 ms |
+| 建图后映射全链路 | 205.45 ms | 165.52 ms | 162.68 ms |
+
+两种入口的 WPK 合计每轮均快于首版和上轮，较上轮分别降低 16.2% 和 17.3%。单独打开 WAD 与上轮接近，完整链路中打开并定位条目稍慢。两条全链路各有 10 轮快于上轮，耗时中位数降低 2.0% 和 1.7%。两种入口的 `--verify` 结果均与首版一致，摘要见下方首轮记录。
+
+另对 173 份 WPK 单独分段计时。仅目录解析从上轮 9.32 ms 降到 5.32 ms。展开 23,681 条 Python 记录占 7.21 ms，之后读取首条正文占 3.51 ms，首版读取正文只需 1.67 ms。在调用方已知唯一媒体 ID 的对照中，按相同顺序读取相同原件，轮换 12 轮，开目录到首条返回从 18.20 ms 降到 9.97 ms。此时可直接 `read_wem(id)`，省去展开整个目录。各组独立计时，不能跨组相减。
+
+### 本地 WAD 的资源消耗
+
+同一进程预热后同时打开 346 个 WAD，测量相对打开前的增量。首版和本轮均占 346 个文件句柄，关闭后增量归零。进程私有内存增量分别约 61.1 和 20.8 MiB，包含目录、读取缓冲区和分配器开销。关闭 WAD 但保留对象时，本轮仍占约 15.7 MiB，其中目录原始数据约 15.4 MiB。
+
+| Windows 进程读取计数 | 首版次数 | 本轮次数 | 首版字节 | 本轮字节 |
+| --- | ---: | ---: | ---: | ---: |
+| 打开 346 个 WAD | 375 | 519 | 49,152,000 | 18,874,800 |
+| 打开 173 个 WPK 并读首条 WEM | 108 | 250 | 14,155,776 | 5,279,208 |
+
+每份本地 WAD 使用 16 KiB 缓冲区，173 份 WPK 中仅有 46 份的首条正文能完整落入开头 16 KiB。预读量减少后，取首条正文要额外读取 129 次。进程读取量包含文件缓存命中，无法据此推算冷盘或网络盘耗时。文件共享、锁和重开规则见[本地文件的生命周期](formats_wad.md#本地文件的生命周期)。
+
+## 首轮对照　3.0.0.dev0 与 2.3.0 原生包
+
+2026-12-21 在 Windows x64、CPython 3.15.3 上对照三个独立安装的原生 wheel。3.0 首版对应 `3af44c7`，优化版沿用开发版本号。英文客户端 16.22.8348910 的 173 位英雄默认皮肤均经过 WAD、BIN、两份事件库、双向映射、WPK 和一条 WEM。每个入口各预热一次，固定同一逻辑处理器，每轮交换三个版本的进程顺序。下表为 12 轮整批中位数。
+
+| 操作 | 2.3.0 | 3.0 首版 | 3.0 优化版 | 相对首版耗时降幅 |
+| --- | ---: | ---: | ---: | ---: |
+| 单独打开 346 个 WAD | 55.30 ms | 57.79 ms | 43.24 ms | 25.2% |
+| 直接映射中的 WAD 打开及定位 | 81.42 ms | 81.04 ms | 54.16 ms | 33.2% |
+| `AudioEventMapper.map_banks` 直接映射全链路 | 262.85 ms | 209.28 ms | 166.53 ms | 20.4% |
+| `NativeHIRC` 建图后映射全链路 | 355.08 ms | 212.78 ms | 174.74 ms | 17.9% |
+
+首行单独测 `WAD(path)` 构造。预先生成路径、预热文件缓存，每个文件依次打开、查找两个条目、关闭，分段累计。下面三行用完整链路测量，两组计时不能直接相减。路径输入由 Rust 打开，在同一文件上读取目录和数据，连续小读取复用 16 KiB 缓冲。内存、流及远程版本校验仍走原有接口。
+
+用[基准脚本](../scripts/benchmark_audio.py)按下文[复测方法](#2-复测方法)分别运行默认和 `--direct`，两者均先加 `--verify` 对照。该模式会额外枚举完整 HIRC 图、声明、映射、目录和原件摘要，不参与计时。三个版本、两个入口的 SHA-256 均为 `1b22a5eca6ae885dadf337a2f56cb4cd3f2e5ea442336467dcdc4d6dcf55ec78`。
+
+优化版两条完整链路在 12 轮内均快于另两版。直接映射范围为 160.78–185.79 ms，建图为 167.59–190.61 ms。直接映射中，首版到优化版的条目读取由 46.67 降到 38.08 ms，双向映射由 29.11 降到 27.41 ms。WPK 开目录由 14.13 降到 12.31 ms，首次 `wpk.files[0]` 展开全部记录并读 WEM 则由 9.52 增到 11.88 ms。每轮两者相加再取中位数，2.3.0、首版和优化版分别为 26.63、23.63 和 24.20 ms。已知媒体 ID 可直接用 `read_wem(id)` 避免全量展开。
+
+### V4 实际调用
+
+国服 16.24.8476386，调用同一版 LAU V4 的基准入口。单独测交互时固定一个逻辑处理器，三个版本轮换 12 次。首块 PCM 计到解码器返回数据为止，不包括物理播放设备。
+
+| 操作 | 2.3.0 中位数 | 3.0 首版中位数 | 3.0 优化版中位数 |
+| --- | ---: | ---: | ---: |
+| 首次查询候选 | 6.84 ms | 5.93 ms | 5.74 ms |
+| 首块 PCM | 38.53 ms | 37.31 ms | 37.02 ms |
+| 再次请求含解码 | 5.24 ms | 4.75 ms | 4.68 ms |
+| 首次列出目录 | 26.33 ms | 26.65 ms | 24.78 ms |
+
+含 179 个对象的整库审计用默认调度，2.3.0 和优化版交替 4 轮，中位数由 14.86 s 降到 12.43 s。该组首块 PCM 中位数分别为 41.77 和 46.80 ms，优化版单轮在 40.57–59.66 ms 之间。独立交互复测未复现该降速，首块解码的差异不宜外推。
+
+审计读取量从 154,687,530 降到 154,676,934 字节。256,431 个物理位置、186,549 条事件、549,144 条关系及诊断与基线一致，保留 4,101 项问题和 1,917 处缺失媒体。独立回放亚索、阿卡丽、地图 11 和 12 的 9,989 次详细查询，63,635 条边及序列化结果摘要一致。
+
+以上仅反映本机、所列版本和样本的读取与求解耗时。写回另有同步落盘成本。Web 单独记录[按功能裁剪后的 Wasm 大小与读取量](../web/README.md)。下文的通用包、可编辑图和后端开关均为 2.x 历史记录。
 
 ## 2.1.0 Windows x64 安装包
 
@@ -17,7 +83,7 @@
 | Windows x64 abi3 wheel | 244,534 | +146,929 | 586,748 |
 | sdist | 144,909 | +11,112 | — |
 
-同版本的 Windows wheel 比通用包多 144,198 字节（140.8 KiB），其中未压缩的原生库为 330,240 字节。2.0.1 仅有通用 wheel。没有新增运行依赖。两种安装包都支持直接映射，在通用包上由 Python 完成。安装和复测见[开发测试](development_testing.md#构建与验证原生加速包)。
+同版本的 Windows wheel 比通用包多 144,198 字节（140.8 KiB），其中未压缩的原生库为 330,240 字节。2.0.1 仅有通用 wheel。没有新增运行依赖。两种安装包都支持直接映射，在通用包上由 Python 完成。当前安装与复测见[开发测试](development_testing.md#构建与验证原生包)。
 
 校验覆盖原版、两个新包各自的常规入口和直接映射入口，完整结果 SHA-256 均与下文 2.0.1 相同。377 个真实库的字段、顺序、18,369 行简表和 36,738 个详细查询也已比对。另查跨库歧义、追加库、修改动作、外部流所有权、多段 HIRC、WPK 目录和异常诊断。
 
@@ -86,42 +152,51 @@
 
 ## 2. 复测方法
 
-使用[基准脚本](../scripts/benchmark_audio.py)。下面的 PowerShell 示例以 3.15 为例。将 `$champions` 设为英文客户端的 Champions 目录，`$baseline`、`$candidate` 设为待测的两个 wheel 路径。每次选新的工作目录以免混入之前安装的文件。若待测方案是单独的扩展 wheel，候选目录同时安装同版本 Python 包与扩展，并记录启用的后端。
+使用[基准脚本](../scripts/benchmark_audio.py)。下面的 PowerShell 示例使用 CPython 3.15。将 `$champions` 设为英文客户端的 Champions 目录，`$baseline`、`$candidate` 分别设为 2.3.0 和 3.0 原生 wheel 的路径。每次选新目录避免混入旧安装。示例使用系统默认处理器调度。本页 3.0 数据另将基准进程固定到同一逻辑处理器，以减少调度差异。
 
 ~~~powershell
 $run = Join-Path '.temp' ('audio-bench-' + [guid]::NewGuid().ToString('N'))
 $packages = @{ A = $baseline; B = $candidate }
 foreach ($id in 'A','B') {
-    uv pip install --python 3.15 --target "$run\$id" $packages[$id] 'xxhash==4.1.0'
+    $packagesToInstall = @($packages[$id])
+    if ($id -eq 'A') { $packagesToInstall += 'xxhash==4.1.0' }
+    uv pip install --python 3.15 --target "$run\$id" @packagesToInstall
     if ($LASTEXITCODE -ne 0) { throw '安装失败' }
 }
-function Invoke-AudioMeasurement([string]$id, [switch]$verify) {
+function Invoke-AudioMeasurement([string]$id, [string]$mode, [switch]$verify) {
     $options = @('--game-root', $champions, '--site', "$run\$id")
+    if ($mode -eq 'direct') { $options += '--direct' }
     if ($verify) { $options += '--verify' }
     $line = uv run --no-project --python 3.15 python -I -B -S scripts/benchmark_audio.py @options
     if ($LASTEXITCODE -ne 0) { throw "运行 $id 失败" }
     $line | ConvertFrom-Json
 }
-$a = Invoke-AudioMeasurement A -verify
-$b = Invoke-AudioMeasurement B -verify
-$a, $b | Format-List
-if ($a.sha256 -ne $b.sha256) { throw '结果存在差异，先按英雄定位' }
-$rows = foreach ($i in 0..7) {
-    $order = if ($i % 2) { 'B','A' } else { 'A','B' }
-    foreach ($id in $order) {
-        $r = Invoke-AudioMeasurement $id
-        [pscustomobject]@{ round=$i; id=$id; result=$r }
+foreach ($mode in 'direct','graph') {
+    $a = Invoke-AudioMeasurement A $mode -verify
+    $b = Invoke-AudioMeasurement B $mode -verify
+    $a, $b | Format-List
+    if (!$a.native -or !$b.native) { throw '未加载原生扩展' }
+    if ($a.sha256 -ne $b.sha256) { throw '结果存在差异，先按英雄定位' }
+    $rows = foreach ($i in 0..12) {
+        $order = if ($i % 2 -eq 0) { 'B','A' } else { 'A','B' }
+        foreach ($id in $order) {
+            $r = Invoke-AudioMeasurement $id $mode
+            [pscustomobject]@{ round=$i; id=$id; result=$r }
+        }
     }
-}
-$rows | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$run\timings.json"
-foreach ($id in 'A','B') {
-    $values = @($rows | Where-Object { $_.round -gt 0 -and $_.id -eq $id } |
-        ForEach-Object { $_.result.ms.total } | Sort-Object)
-    [pscustomobject]@{ id=$id; median_ms=$values[3]; min_ms=$values[0]; max_ms=$values[6] }
+    $rows | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$run\$mode.json"
+    foreach ($id in 'A','B') {
+        $values = @($rows | Where-Object { $_.round -gt 0 -and $_.id -eq $id } |
+            ForEach-Object { $_.result.ms.total } | Sort-Object)
+        [pscustomobject]@{
+            mode=$mode; id=$id; median_ms=($values[5]+$values[6])/2
+            min_ms=$values[0]; max_ms=$values[-1]
+        }
+    }
 }
 ~~~
 
-脚本要求完整样本，发现缺失条目会中止。时间报告使用 `ms`，校验模式单独输出 `sha256`。对比前核对导入路径、版本、样本数和摘要。3.10 复测时使用同一个 3.10 解释器，固定两边相同的 xxhash 与 zstd 版本。
+脚本要求完整样本，发现缺失条目会中止。时间报告使用 `ms`，校验模式单独输出 `sha256`。对比前核对导入路径、版本、样本数和摘要。3.10 复测时两个目录均使用 3.10，另记录 2.3.0 安装的 xxhash 与 zstd 版本。
 
 ## 3. Rust 实验要回答什么
 

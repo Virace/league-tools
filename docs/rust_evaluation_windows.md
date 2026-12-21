@@ -1,6 +1,6 @@
 # Windows x64 音频处理 Rust 实测
 
-本文记录 2.0.1 的实验包。已集成的两个入口、兼容性处理及重新打包后的数据见 [2.1.0 Windows x64 安装包](audio_performance.md#210-windows-x64-安装包)。
+本文记录 2.0.1 的实验包。当前数据见 [3.0 与 2.3.0 原生包对比](audio_performance.md)，当时的集成结果见 [2.1.0 Windows x64 安装包](audio_performance.md#210-windows-x64-安装包)。
 
 同一批 173 个英雄，直接生成映射时，**让 Rust 持有 HIRC 图并批量求解**最快。相对纯 Python 2.0.1，CPython 3.10 每批省 **0.682 秒**，3.15 省 **0.430 秒**，wheel 增加 **183,677 字节**。需要直接查看、修改对象图的调用方，优先考虑保留 Python 对象图的版本。
 

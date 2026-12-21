@@ -3,8 +3,8 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 try:
     import tomllib
@@ -65,7 +65,8 @@ def sync_runtime_bounds(pyproject_path: Path, lock_path: Path) -> list[str]:
         if (
             section == "project" and re.fullmatch(r"dependencies\s*=\s*\[", stripped)
         ) or (
-            section == "project.optional-dependencies" and re.fullmatch(r"[\w-]+\s*=\s*\[", stripped)
+            section == "project.optional-dependencies"
+            and re.fullmatch(r"[\w-]+\s*=\s*\[", stripped)
         ):
             in_project_dependencies = True
             output_lines.append(line)
