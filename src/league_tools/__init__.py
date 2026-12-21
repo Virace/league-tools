@@ -3,13 +3,15 @@
 from importlib import import_module
 from typing import TYPE_CHECKING
 
-from ._accelerator import RustBackendError, get_backend, is_rust_available, set_backend
+from . import _native as _native
+from .core.window import EntryWindow, RangeSource
 from .logging_control import disable_logging, enable_logging, is_logging_enabled
 
 if TYPE_CHECKING:
     from .formats.bin.parser import BIN
     from .formats.bnk.native_hirc import NativeHIRC
     from .formats.bnk.parser import BNK
+    from .formats.bnk.resolver import EventResult, PlaybackResult
     from .formats.wad.builder import WADBuilder
     from .formats.wad.parser import WAD
     from .formats.wem import compare_wem, inspect_wem
@@ -20,6 +22,8 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "BIN": ".formats.bin.parser",
     "BNK": ".formats.bnk.parser",
+    "EventResult": ".formats.bnk.resolver",
+    "PlaybackResult": ".formats.bnk.resolver",
     "NativeHIRC": ".formats.bnk.native_hirc",
     "WADBuilder": ".formats.wad.builder",
     "WAD": ".formats.wad.parser",
@@ -39,19 +43,19 @@ __all__ = [
     "WPK",
     "AudioEventMapper",
     "AudioMapping",
+    "EntryWindow",
+    "EventResult",
     "MappingAnalyzer",
     "NativeHIRC",
-    "RustBackendError",
+    "PlaybackResult",
+    "RangeSource",
     "WADBuilder",
     "compare_wem",
     "disable_logging",
     "enable_logging",
-    "get_backend",
     "inspect_wem",
     "is_logging_enabled",
-    "is_rust_available",
     "match_wem",
-    "set_backend",
 ]
 
 

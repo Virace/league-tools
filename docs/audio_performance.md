@@ -1,4 +1,32 @@
-# 音频处理性能与 Rust 实验设计
+# 音频处理性能
+
+## 3.0.0.dev0 与 2.3.0 原生包
+
+2026-12-21 在 Windows x64、CPython 3.15.3 上对比两个独立安装的原生 wheel。英文客户端 16.22.8348910 的 173 位英雄默认皮肤均经过 WAD、BIN、两份事件库、双向映射、WPK 和一条 WEM。每个入口各预热一次，在同一逻辑处理器上按轮次交换两个版本的进程顺序。下表为 10 轮的整批中位数，两个入口每轮都比原版快。
+
+| 入口 | 2.3.0 | 3.0.0.dev0 | 耗时降幅 | 3.0 的 10 轮范围 |
+| --- | ---: | ---: | ---: | ---: |
+| `AudioEventMapper.map_banks` 直接映射 | 246.40 ms | 197.43 ms | 19.9% | 191.09–200.13 ms |
+| `NativeHIRC` 建图后映射 | 336.78 ms | 201.32 ms | 40.2% | 194.81–205.19 ms |
+
+用[基准脚本](../scripts/benchmark_audio.py)按下文[复测方法](#2-复测方法)分别运行默认和 `--direct`，两者均先加 `--verify` 对照。该模式会额外枚举完整 HIRC 图、声明、映射、目录和原件摘要，不参与计时。两个版本、两个入口的 SHA-256 均为 `1b22a5eca6ae885dadf337a2f56cb4cd3f2e5ea442336467dcdc4d6dcf55ec78`。
+
+直接映射中 BIN 解析由 30.38 降到 6.53 ms，双向映射由 44.20 降到 27.79 ms。WAD 开目录及定位从 73.08 增到 76.03 ms。`wpk.files[0]` 现在首次访问时展开所有记录，因此这一步计入取声阶段。按每轮合计，WPK 开目录和取声由 24.75 降到 22.42 ms。已知媒体 ID 时直接使用 `read_wem(id)` 可省掉全量展开。
+
+### V4 实际调用
+
+国服 16.24.8476386，调用同一版 LAU V4 的基准入口，在两个独立安装目录间交替 4 轮。首条 PCM 计到解码器返回数据为止，不包括物理播放设备。
+
+| 操作 | 2.3.0 中位数 | 3.0.0.dev0 中位数 |
+| --- | ---: | ---: |
+| 首次查询候选 | 7.08 ms | 5.90 ms |
+| 首块 PCM | 38.79 ms | 37.55 ms |
+| 再次请求含解码 | 5.38 ms | 4.92 ms |
+| 179 个对象整库审计 | 13.48 s | 10.53 s |
+
+审计读取量从 154,687,530 降到 154,676,934 字节。256,431 个物理位置、186,549 条事件、549,144 条关系及诊断与基线一致，保留 4,101 项问题和 1,917 处缺失媒体。独立回放亚索、阿卡丽、地图 11 和 12 的 9,989 次详细查询，63,635 条边及序列化结果摘要一致。
+
+以上仅反映本机、所列版本和样本的读取与求解耗时。写回另有同步落盘成本。Web 单独记录[按功能裁剪后的 Wasm 大小与读取量](../web/README.md)。下文的通用包、可编辑图和后端开关均为 2.x 历史记录。
 
 ## 2.1.0 Windows x64 安装包
 
@@ -17,7 +45,7 @@
 | Windows x64 abi3 wheel | 244,534 | +146,929 | 586,748 |
 | sdist | 144,909 | +11,112 | — |
 
-同版本的 Windows wheel 比通用包多 144,198 字节（140.8 KiB），其中未压缩的原生库为 330,240 字节。2.0.1 仅有通用 wheel。没有新增运行依赖。两种安装包都支持直接映射，在通用包上由 Python 完成。安装和复测见[开发测试](development_testing.md#构建与验证原生加速包)。
+同版本的 Windows wheel 比通用包多 144,198 字节（140.8 KiB），其中未压缩的原生库为 330,240 字节。2.0.1 仅有通用 wheel。没有新增运行依赖。两种安装包都支持直接映射，在通用包上由 Python 完成。当前安装与复测见[开发测试](development_testing.md#构建与验证原生包)。
 
 校验覆盖原版、两个新包各自的常规入口和直接映射入口，完整结果 SHA-256 均与下文 2.0.1 相同。377 个真实库的字段、顺序、18,369 行简表和 36,738 个详细查询也已比对。另查跨库歧义、追加库、修改动作、外部流所有权、多段 HIRC、WPK 目录和异常诊断。
 
@@ -86,42 +114,51 @@
 
 ## 2. 复测方法
 
-使用[基准脚本](../scripts/benchmark_audio.py)。下面的 PowerShell 示例以 3.15 为例。将 `$champions` 设为英文客户端的 Champions 目录，`$baseline`、`$candidate` 设为待测的两个 wheel 路径。每次选新的工作目录以免混入之前安装的文件。若待测方案是单独的扩展 wheel，候选目录同时安装同版本 Python 包与扩展，并记录启用的后端。
+使用[基准脚本](../scripts/benchmark_audio.py)。下面的 PowerShell 示例使用 CPython 3.15。将 `$champions` 设为英文客户端的 Champions 目录，`$baseline`、`$candidate` 分别设为 2.3.0 和 3.0 原生 wheel 的路径。每次选新目录避免混入旧安装。示例使用系统默认处理器调度。本页 3.0 数据另将基准进程固定到同一逻辑处理器，以减少调度差异。
 
 ~~~powershell
 $run = Join-Path '.temp' ('audio-bench-' + [guid]::NewGuid().ToString('N'))
 $packages = @{ A = $baseline; B = $candidate }
 foreach ($id in 'A','B') {
-    uv pip install --python 3.15 --target "$run\$id" $packages[$id] 'xxhash==4.1.0'
+    $packagesToInstall = @($packages[$id])
+    if ($id -eq 'A') { $packagesToInstall += 'xxhash==4.1.0' }
+    uv pip install --python 3.15 --target "$run\$id" @packagesToInstall
     if ($LASTEXITCODE -ne 0) { throw '安装失败' }
 }
-function Invoke-AudioMeasurement([string]$id, [switch]$verify) {
+function Invoke-AudioMeasurement([string]$id, [string]$mode, [switch]$verify) {
     $options = @('--game-root', $champions, '--site', "$run\$id")
+    if ($mode -eq 'direct') { $options += '--direct' }
     if ($verify) { $options += '--verify' }
     $line = uv run --no-project --python 3.15 python -I -B -S scripts/benchmark_audio.py @options
     if ($LASTEXITCODE -ne 0) { throw "运行 $id 失败" }
     $line | ConvertFrom-Json
 }
-$a = Invoke-AudioMeasurement A -verify
-$b = Invoke-AudioMeasurement B -verify
-$a, $b | Format-List
-if ($a.sha256 -ne $b.sha256) { throw '结果存在差异，先按英雄定位' }
-$rows = foreach ($i in 0..7) {
-    $order = if ($i % 2) { 'B','A' } else { 'A','B' }
-    foreach ($id in $order) {
-        $r = Invoke-AudioMeasurement $id
-        [pscustomobject]@{ round=$i; id=$id; result=$r }
+foreach ($mode in 'direct','graph') {
+    $a = Invoke-AudioMeasurement A $mode -verify
+    $b = Invoke-AudioMeasurement B $mode -verify
+    $a, $b | Format-List
+    if (!$a.native -or !$b.native) { throw '未加载原生扩展' }
+    if ($a.sha256 -ne $b.sha256) { throw '结果存在差异，先按英雄定位' }
+    $rows = foreach ($i in 0..10) {
+        $order = if ($i % 2 -eq 0) { 'B','A' } else { 'A','B' }
+        foreach ($id in $order) {
+            $r = Invoke-AudioMeasurement $id $mode
+            [pscustomobject]@{ round=$i; id=$id; result=$r }
+        }
     }
-}
-$rows | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$run\timings.json"
-foreach ($id in 'A','B') {
-    $values = @($rows | Where-Object { $_.round -gt 0 -and $_.id -eq $id } |
-        ForEach-Object { $_.result.ms.total } | Sort-Object)
-    [pscustomobject]@{ id=$id; median_ms=$values[3]; min_ms=$values[0]; max_ms=$values[6] }
+    $rows | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$run\$mode.json"
+    foreach ($id in 'A','B') {
+        $values = @($rows | Where-Object { $_.round -gt 0 -and $_.id -eq $id } |
+            ForEach-Object { $_.result.ms.total } | Sort-Object)
+        [pscustomobject]@{
+            mode=$mode; id=$id; median_ms=($values[4]+$values[5])/2
+            min_ms=$values[0]; max_ms=$values[9]
+        }
+    }
 }
 ~~~
 
-脚本要求完整样本，发现缺失条目会中止。时间报告使用 `ms`，校验模式单独输出 `sha256`。对比前核对导入路径、版本、样本数和摘要。3.10 复测时使用同一个 3.10 解释器，固定两边相同的 xxhash 与 zstd 版本。
+脚本要求完整样本，发现缺失条目会中止。时间报告使用 `ms`，校验模式单独输出 `sha256`。对比前核对导入路径、版本、样本数和摘要。3.10 复测时两个目录均使用 3.10，另记录 2.3.0 安装的 xxhash 与 zstd 版本。
 
 ## 3. Rust 实验要回答什么
 

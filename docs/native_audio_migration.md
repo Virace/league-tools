@@ -1,4 +1,41 @@
-# 从 league-tools 1.x 迁移到 2.0
+# 事件与媒体接口迁移
+
+## 从 2.3.0 迁移到 3.0
+
+3.0 的 Python 包加载 Rust 扩展，Web 使用同一解析和求解核心。旧项目如依赖纯 Python、后端开关或直接编辑已解析的图，请在适配前固定 `league-tools==2.3.0`。
+
+| 2.x 用法 | 3.0 处理 |
+| --- | --- |
+| `set_backend`、`get_backend`、`is_rust_available`、`RustBackendError`、`LEAGUE_TOOLS_BACKEND` | 删除选择、探测和回退逻辑。原生模块无法加载时检查安装平台及导入路径。使用[平台 wheel 或源码构建](development_testing.md#构建与验证原生包)。 |
+| `league-tools[zstd]`，或借用库的 xxhash、zstd 依赖 | 解压和哈希已在原生扩展内。应用自身直接导入的包需要自行声明。 |
+| 修改 `graph.banks[name].sounds`、动作字典或子节点列表后重新求解 | 已解析的图由 Rust 持有。Python 数据类按需投影，改动只影响视图。请从新字节重建图，或用 `add_bank` 追加不同名字的来源。 |
+| 反复读取完整 WAD 或自行拼接临时文件 | `WAD.from_source` 接收固定版本的区间源。`RangeSource`、`EntryWindow` 已可从包顶层导入。 |
+| 应用分别解释控制动作、嵌套事件和配套库 | 保留 `resolve_event` 兼容现有查询。新入口 `resolve_playback` 一次返回详细结果及播放证据。 |
+
+`BIN.data` 仍可编辑。将 `BIN` 交给 `AudioEventMapper` 时，访问过的视图会使用当前的事件名和哈希。`EventResult` 和 `PlaybackResult` 是可用 `dataclasses.asdict` 序列化的数据类。源流由谁关闭见[格式说明](formats_overview.md)。
+
+### 从事件到可播放候选
+
+```python
+from league_tools import NativeHIRC
+
+graph = NativeHIRC.from_stream(sfx, name="sfx")
+graph.add_bank(NativeHIRC.from_stream(vo, name="vo").banks["vo"])
+result = graph.resolve_playback(event_id, bank="sfx")
+if result.control_only:
+    print("只有控制动作")
+elif result.play.status == "complete":
+    print(result.play.media_ids)
+else:
+    print(result.play.status, result.play.missing_ids, result.unresolved_events)
+```
+
+- `resolution` 与对同一组 Bank 调用 `resolve_event` 一致。`play` 在混合动作和嵌套 PlayEvent 时单独追踪播放分支，其余情况复用 `resolution`。部分命中、空分支、未知动作与来源歧义都保留。
+- `control_only` 要求同库动作链可解释且没有播放动作。`nested_events` 列出已跟随的事件 ID，`unresolved_events` 记录没有展开或找不到的事件。循环和未知类型另查 `play.unsupported_ids`。
+- `bank` 指定声明来源，图中其他库仍可作为显式 Play 的目标。若业务需要保留单库原始诊断，请先在单库上查询，再向图中添加已确认的来源。跨库解析后，引用、边和缺失 ID 可能改变。
+- 已核对物理目录后，可传 `missing_media=[...]` 复查缺少位置的媒体。`companions` 以 `(库名, 媒体 ID 元组)` 返回旁证。仅在两个完整事件的所有边与动作类型顺序一致、且对应媒体边属于候选库时返回。调用方需先将图限定在同一资源声明范围，仍须在匹配的媒体目录里选择具体记录。对应 Web 入口为 `graph.resolvePlayback`。
+
+## 从 1.x 迁移到 2.0
 
 2.0.0 使用 `NativeHIRC` 直接解析事件。依赖 `WwiserHIRC` 或 `WwiserManager` 的项目在完成迁移前请将依赖限定为 `league-tools<2`。下表以 Lol Audio Unpack 的调用为例，说明如何按需读取媒体并追踪事件来源。
 

@@ -1,0 +1,26 @@
+[package]
+name = "league-tools-wasm"
+version = "0.1.0"
+description = "Read-only WebAssembly bindings for league-tools"
+license.workspace = true
+repository.workspace = true
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["events"]
+bin = ["dep:league-tools-core"]
+graph = ["dep:league-tools-core"]
+events = ["bin", "graph"]
+wem = ["dep:league-tools-media"]
+wpk = ["dep:league-tools-core"]
+bnk = ["dep:league-tools-core"]
+media = ["wpk", "bnk", "wem"]
+wad = ["dep:league-tools-core"]
+
+[dependencies]
+league-tools-core = { path = "../core", optional = true }
+league-tools-media = { path = "../media", optional = true }

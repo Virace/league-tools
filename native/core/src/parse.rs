@@ -306,7 +306,10 @@ pub fn parse(data: &[u8], version: u32) -> Result<Bank, String> {
     if count > r.0.len() / 9 {
         return Err("HIRC 数量越界".into());
     }
-    let mut bank = Bank::default();
+    let mut bank = Bank {
+        version: Some(version),
+        ..Bank::default()
+    };
     for index in 0..count {
         let kind = r.u8()?;
         let size = r.u32()? as usize;

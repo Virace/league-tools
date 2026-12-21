@@ -16,13 +16,13 @@
 基于底层解析器构建的应用层工具。
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Dict, List, Optional, Protocol, Set, Union
+from typing import TYPE_CHECKING, Any, Protocol
 
-from ..formats import BIN, StringHash
-from ..formats.bnk.resolver import map_event_ids
-from ..utils.hash import str_fnv_32
+from .. import _native
+from ..formats import BIN
+from ..formats.bnk.native_hirc import NativeHIRC, _as_handle
 from ..utils.type_hints import DataSource
 
 if TYPE_CHECKING:
@@ -62,8 +62,21 @@ class AudioMapping:
         reverse_mapping: 反向映射 {音频文件ID: [事件名称列表]}
     """
 
-    forward_mapping: Dict[str, List[int]]  # {event_name: [sound_ids]}
-    reverse_mapping: Dict[int, List[str]]  # {sound_id: [event_names]}
+    forward_mapping: dict[str, list[int]]  # {event_name: [sound_ids]}
+    reverse_mapping: dict[int, list[str]]  # {sound_id: [event_names]}
+
+    @classmethod
+    def _from_banks(
+        cls, source: BIN | list[str], handles: list[_native.Bank]
+    ) -> "AudioMapping":
+        """核心已按事件名和媒体排序，直接接收双向索引，避免再次复制和排序。"""
+        paired = isinstance(source, BIN)
+        events = source._event_pairs() if paired else source
+        result = cls.__new__(cls)
+        result.forward_mapping, result.reverse_mapping = _native.map_named(
+            handles, events, paired
+        )
+        return result
 
     def __post_init__(self):
         """
@@ -80,7 +93,7 @@ class AudioMapping:
             self.reverse_mapping = self._build_reverse_mapping(self.forward_mapping)
 
     @staticmethod
-    def _build_reverse_mapping(forward: Dict[str, List[int]]) -> Dict[int, List[str]]:
+    def _build_reverse_mapping(forward: dict[str, list[int]]) -> dict[int, list[str]]:
         """
         从正向映射构建反向映射
 
@@ -97,14 +110,14 @@ class AudioMapping:
                 reverse[sound_id].append(event_name)
 
         # 对每个音频ID对应的事件名称列表进行排序，确保数据一致性
-        for sound_id in reverse:
-            reverse[sound_id].sort()
+        for names in reverse.values():
+            names.sort()
 
         return reverse
 
     # ========================= 查询方法 =========================
 
-    def find_events_by_sound_id(self, sound_id: int) -> List[str]:
+    def find_events_by_sound_id(self, sound_id: int) -> list[str]:
         """
         根据音频文件ID查找对应的事件名称列表
 
@@ -115,7 +128,7 @@ class AudioMapping:
         """
         return sorted(self.reverse_mapping.get(sound_id, []))
 
-    def find_sounds_by_event_name(self, event_name: str) -> List[int]:
+    def find_sounds_by_event_name(self, event_name: str) -> list[int]:
         """
         根据事件名称查找对应的音频文件ID列表
 
@@ -144,15 +157,15 @@ class AudioMapping:
         """
         return event_name in self.forward_mapping
 
-    def get_all_sound_ids(self) -> Set[int]:
+    def get_all_sound_ids(self) -> set[int]:
         """获取所有音频文件ID集合"""
-        return set(self.reverse_mapping.keys())
+        return set(self.reverse_mapping)
 
-    def get_all_event_names(self) -> Set[str]:
+    def get_all_event_names(self) -> set[str]:
         """获取所有事件名称集合"""
-        return set(self.forward_mapping.keys())
+        return set(self.forward_mapping)
 
-    def find_events_by_sound_ids(self, sound_ids: List[int]) -> Dict[int, List[str]]:
+    def find_events_by_sound_ids(self, sound_ids: list[int]) -> dict[int, list[str]]:
         """
         批量查找多个音频文件ID对应的事件
 
@@ -168,8 +181,8 @@ class AudioMapping:
         }
 
     def find_sounds_by_event_names(
-        self, event_names: List[str]
-    ) -> Dict[str, List[int]]:
+        self, event_names: list[str]
+    ) -> dict[str, list[int]]:
         """
         批量查找多个事件名称对应的音频文件
 
@@ -187,7 +200,7 @@ class AudioMapping:
     # ========================= 统计方法 =========================
 
     @property
-    def stats(self) -> Dict[str, any]:
+    def stats(self) -> dict[str, Any]:
         """
         获取映射统计信息
 
@@ -205,7 +218,7 @@ class AudioMapping:
             "avg_events_per_sound": round(total_mappings / max(total_sounds, 1), 2),
         }
 
-    def get_sound_usage_stats(self) -> Dict[str, any]:
+    def get_sound_usage_stats(self) -> dict[str, Any]:
         """
         获取音频文件使用情况统计
 
@@ -227,7 +240,7 @@ class AudioMapping:
             "single_use_count": sum(1 for count in usage_counts if count == 1),
         }
 
-    def to_dict(self) -> Dict[str, any]:
+    def to_dict(self) -> dict[str, Any]:
         """
         转换为字典格式，便于序列化或传输
 
@@ -268,10 +281,10 @@ class AudioMapping:
                 # 如果事件名称已存在，合并音频ID列表并去重、排序
                 existing_ids = set(merged_forward[event_name])
                 new_ids = set(sound_ids)
-                merged_forward[event_name] = sorted(list(existing_ids | new_ids))
+                merged_forward[event_name] = sorted(existing_ids | new_ids)
             else:
                 # 确保新添加的音频ID列表也是排序的
-                merged_forward[event_name] = sorted(sound_ids.copy())
+                merged_forward[event_name] = sorted(sound_ids)
 
         return AudioMapping(forward_mapping=merged_forward, reverse_mapping={})
 
@@ -311,7 +324,7 @@ class AudioEventMapper:
         >>> coverage = analyzer.analyze_file_coverage(['123456', '789012'])
     """
 
-    def __init__(self, events_input: Union[BIN, List[str]], hirc: HIRCLike):
+    def __init__(self, events_input: BIN | list[str], hirc: HIRCLike):
         """
         初始化音频事件映射器
 
@@ -331,9 +344,10 @@ class AudioEventMapper:
 
         :return: AudioMapping实例，包含完整的双向映射数据
         """
-        events = self._event_strings(self.events_input)
-        rows = map_event_ids(self.hirc.banks, (event.hash for event in events))
-        return self._mapping(events, rows)
+        return AudioMapping._from_banks(
+            self.events_input,
+            [_as_handle(bank) for bank in self.hirc.banks.values()],
+        )
 
     @classmethod
     def map_banks(
@@ -341,7 +355,7 @@ class AudioEventMapper:
     ) -> AudioMapping:
         """按来源名称传入完整 BNK 的路径、字节或可定位流，直接生成双向映射。
 
-        调用方的流保持打开，读取从头开始。需要编辑或查询对象时请用 NativeHIRC。
+        调用方的流保持打开，读取从头开始。查看对象和逐事件查询请用 NativeHIRC。
         """
         return cls._map_banks(events_input, banks, None)
 
@@ -362,40 +376,8 @@ class AudioEventMapper:
         prefetch: dict[str, tuple["PrefetchRef", ...]] | None,
     ) -> AudioMapping:
         """直接映射和声明查询共享同一份临时图。"""
-        from ..formats.bnk.native_hirc import NativeHIRC
-
-        events = cls._event_strings(events_input)
-        rows = NativeHIRC._map_sources(
-            banks, [event.hash for event in events], prefetch=prefetch
-        )
-        return cls._mapping(events, rows)
-
-    @staticmethod
-    def _event_strings(source: BIN | list[str]) -> list[StringHash]:
-        if isinstance(source, BIN):
-            return [
-                event
-                for group in source.data
-                for unit in group.bank_units
-                for event in unit.events
-            ]
-        return [StringHash(name, str_fnv_32(name)) for name in source]
-
-    @staticmethod
-    def _mapping(
-        events: list[StringHash], rows: Iterable[list[int] | set[int] | None]
-    ) -> AudioMapping:
-        # 每行已按哈希去重。同名的 BIN 声明仍可能具有不同的用户指定哈希。
-        collected: dict[str, list[int] | set[int]] = {}
-        for event, ids in zip(events, rows, strict=True):
-            if ids:
-                name = event.string
-                if name in collected:
-                    collected[name] = set(collected[name]).union(ids)
-                else:
-                    collected[name] = ids
-        return AudioMapping(
-            {key: list(collected[key]) for key in sorted(collected)}, {}
+        return AudioMapping._from_banks(
+            events_input, NativeHIRC._parse_sources(banks, prefetch=prefetch)
         )
 
 
@@ -415,7 +397,7 @@ class MappingAnalyzer:
         """
         self.mapping = mapping
 
-    def analyze_file_coverage(self, actual_files: List[str]) -> Dict[str, any]:
+    def analyze_file_coverage(self, actual_files: list[str]) -> dict[str, Any]:
         """
         分析映射覆盖率
 
@@ -423,7 +405,7 @@ class MappingAnalyzer:
         :return: 覆盖率分析结果字典
         """
         # 转换文件ID为整数集合
-        actual_file_ids = set(int(file_id) for file_id in actual_files)
+        actual_file_ids = {int(file_id) for file_id in actual_files}
 
         # 获取映射中的音频文件ID
         categorized_file_ids = self.mapping.get_all_sound_ids()
@@ -443,12 +425,12 @@ class MappingAnalyzer:
             "categorized_count": len(categorized),
             "uncategorized_count": len(uncategorized),
             "coverage_rate": round(coverage_rate, 2),
-            "uncategorized_files": sorted(list(uncategorized)),
-            "mapping_not_exist": sorted(list(mapping_not_exist)),
-            "categorized_files": sorted(list(categorized)),
+            "uncategorized_files": sorted(uncategorized),
+            "mapping_not_exist": sorted(mapping_not_exist),
+            "categorized_files": sorted(categorized),
         }
 
-    def analyze_event_complexity(self) -> Dict[str, any]:
+    def analyze_event_complexity(self) -> dict[str, Any]:
         """
         分析事件复杂度（每个事件包含的音频文件数量）
 
@@ -478,7 +460,7 @@ class MappingAnalyzer:
             "min_sounds_per_event": min(sound_counts),
         }
 
-    def analyze_sound_reuse(self) -> Dict[str, any]:
+    def analyze_sound_reuse(self) -> dict[str, Any]:
         """
         分析音频文件重用情况（同一个音频文件被多少个事件使用）
 
@@ -509,8 +491,8 @@ class MappingAnalyzer:
         }
 
     def get_comprehensive_analysis(
-        self, actual_files: Optional[List[str]] = None
-    ) -> Dict[str, any]:
+        self, actual_files: list[str] | None = None
+    ) -> dict[str, Any]:
         """
         获取综合分析报告
 

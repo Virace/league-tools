@@ -30,6 +30,8 @@ WAD 文件
 | v2 | `RW` + 版本 + 变长 ECDSA 签名(84 字节区) + 校验和(u64) + 条目表偏移/大小 + 数量(u32) | 104 | 32 |
 | v3.x | `RW` + 版本 + ECDSA 签名(256) + 校验和(u64) + 数量(u32) | 272 | 32 |
 
+3.0 开发包在英文 16.22 和国服 16.24 客户端的 1,252 个 WAD 上核对了 Python 与 Web 目录，共 2,002,214 条。实物包括 1,249 个 v3.4、两份 v3.1 插件和一份空 v3.0。两份 v3.1 中的 7 个压缩条目逐条核对了原件及转写为 v3.4 后的内容。v1、v2、非空 v3.0、v3.2–3.3、gzip、重定向和大于 4 GiB 的输入还缺对应的实物验证。
+
 ### 条目布局
 
 v1（24 字节）：`path_hash(u64) + offset(u32) + compressed_size(u32) + size(u32) + type(u32)`
@@ -93,6 +95,47 @@ WAD 涉及两种不同用途的哈希，不要混淆：
 WAD 内部只保存路径哈希，不保存明文路径；按目录还原真实路径依赖外部哈希表（如 CommunityDragon 的 hashes 文件）。
 
 ## 使用方法
+
+### 区间源与条目窗口
+
+只持有部分文件时，调用 `WAD.from_source(source, name=logical_name)`。也可以直接传入已解压的 `subchunktoc=table`。源对象由调用方管理，关闭 WAD 会使其窗口失效，仍可复用源对象。使用路径或二进制流直接构造 WAD 时，WAD 会接管输入流。
+
+```python
+from league_tools import WAD, WPK
+
+class Source:
+    def __init__(self, size, version, read):
+        self.size = size
+        self.version = version
+        self.read_at = read
+
+source = Source(wad_length, manifest_id, read_exact_range)
+with WAD.from_source(source, name="DATA/FINAL/Champions/Yasuo.en_US.wad.client") as wad:
+    entry = wad.get_entry(wpk_path)
+    with WPK(wad.open_entry(entry)) as pack:
+        selected = pack.read_wem(media_id)
+```
+
+- `size` 是逻辑文件字节数。同步 `read_at(offset, length)` 返回从 offset 起的 length 个字节，缺块、短读、版本变化或越界都应报告。长度与偏移可使用 64 位无符号整数。Rust 决定目录、块表和目标读取区间，宿主负责取回数据。
+- 同一个源需要固定版本。有 `version` 属性时，窗口在读前、读后及使用缓存时检查标识和长度。无版本标识时调用方保证内容稳定。远端适配器负责将 WAD 区间映射到清单中的块，校验网络响应和原始块，管理缓存。
+- 类型 0 的 WPK 只需目录和所选位置。指定逻辑文件名可定位类型 4 的块表。WAD 子块及远端传输块的边界各自独立。全量导出和重建需要读取完整内容。
+- 使用 `wad.find_entries(key)` 保留同路径哈希的所有记录。要求唯一目标时才用 `get_entry`。Web 用法见[异步区间源](../web/README.md#异步区间源)。
+
+### 直接读取清单中的 WAD
+
+已用本地开发版 `riotmanifest` 的公开 `Manifest.open` 接口验证。它返回的流带有逻辑文件名、`size` 和 `read_at`，可直接借给 `WAD.from_source`。只需要清单读取器，不依赖它的 WAD 提取扩展。下面的 `manifest` 由应用打开并固定版本。
+
+```python
+from league_tools import WAD, WPK
+
+name = "DATA/FINAL/Champions/Yasuo.en_US.wad.client"
+path = "assets/sounds/wwise2016/vo/en_us/characters/yasuo/skins/base/yasuo_base_vo_audio.wpk"
+with manifest.open(name) as source, WAD.from_source(source) as wad:
+    with WPK(wad.open_entry(wad.get_entry(path))) as pack:
+        selected = pack.read_wem(133696230)
+```
+
+路径和 ID 取自清单 `71598DE0893FA296`。读取时保持外层清单和流打开。仅在调用方提供的源需要时才访问网络，清单下载量、Bundle 压缩正文和 WAD 逻辑读取量应分别统计。
 
 ### 解析与遍历
 

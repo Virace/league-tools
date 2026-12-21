@@ -121,8 +121,15 @@ def test_rebuild_overwrites_source_and_stays_usable(tmp_path: Path) -> None:
     src = _make_source(tmp_path)
     wad = WAD(str(src))
     assert wad.extract([JSON_PATH], raw=True) == [JSON_OLD]
+    original = wad.get_entry(JSON_PATH)
+    window = wad.open_entry(original)
     out = wad.rebuild({JSON_PATH: b'{"inplace": true}'})
     assert Path(out) == src
+    with pytest.raises(ValueError):
+        window.read()
+    with pytest.raises(ValueError):
+        wad.read_entry(original)
+    window.close()
     # 覆盖源文件后，原对象重新打开，可继续使用
     assert wad.extract([JSON_PATH], raw=True) == [b'{"inplace": true}']
     assert WAD(str(src)).extract([JSON_PATH], raw=True) == [b'{"inplace": true}']

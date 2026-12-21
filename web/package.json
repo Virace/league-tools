@@ -1,0 +1,48 @@
+{
+  "name": "league-tools-web",
+  "version": "3.0.0-dev.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "files": ["dist/*.wasm", "dist/*.js", "dist/*.d.ts", "dist/LICENSE", "dist/THIRD_PARTY_NOTICES.txt"],
+  "description": "按需读取 WAD、解析音频声明并查询 Wwise 事件的浏览器绑定",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "tsc && node build.mjs",
+    "wasm": "node build.mjs",
+    "verify": "node verify.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./bin": {
+      "types": "./dist/bin.d.ts",
+      "import": "./dist/bin.js"
+    },
+    "./events": {
+      "types": "./dist/events.d.ts",
+      "import": "./dist/events.js"
+    },
+    "./media": {
+      "types": "./dist/media.d.ts",
+      "import": "./dist/media.js"
+    },
+    "./wem": {
+      "types": "./dist/wem.d.ts",
+      "import": "./dist/wem.js"
+    },
+    "./wad": {
+      "types": "./dist/wad.d.ts",
+      "import": "./dist/wad.js"
+    },
+    "./*.wasm": "./dist/*.wasm",
+    "./*.inline.js": "./dist/*.inline.js"
+  },
+  "devDependencies": {
+    "binaryen": "132.0.0",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

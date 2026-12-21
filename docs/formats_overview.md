@@ -1,6 +1,13 @@
 # 文件格式说明文档总览
 
-本项目支持解析英雄联盟游戏中使用的四种主要文件格式，每种格式都有其特定的用途和特点。
+Python 和 [Web](../web/README.md) 共享 Rust 格式核心。Python 提供 WAD 写入和重建，Web 只读。
+
+| 入口 | 输入与生命周期 |
+| --- | --- |
+| WAD、BNK、WPK | 接管传入的文件流，使用上下文管理器。读取条目窗口时外层 WAD 必须保持打开。 |
+| WAD.from_source | 借用固定版本的区间源，关闭 WAD 只关闭适配窗口。 |
+| NativeHIRC.from_stream、AudioEventMapper.map_banks | 从头借用可定位流，返回后图和映射不依赖流。 |
+| Web | 宿主持有 Blob、内存或异步区间源，按需提供通用解压。用完目录、事件图和窗口应调用 `close()`。 |
 
 快速上手与顶层 API 请先看：[API 基础用法](api_basics.md)
 

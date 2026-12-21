@@ -29,11 +29,16 @@ def test_play_event_reaches_nested_sounds_and_detects_cycle() -> None:
     assert result.status == "complete"
     assert result.media_ids == (192405483, 878557013, 914826759)
     assert graph.resolve_event(69383396).media_ids == ()
+    playback = graph.resolve_playback(69383396)
+    assert playback.nested_events == (1767093070,)
+    assert playback.play == result
+    assert not playback.control_only
     # 人为增加回边，循环不能吞掉已证实的分支或被当成完整结果。
     bank.events[1767093070].event_ids.append(878514554)
     cyclic = graph.resolve_event(69383396, play_only=True)
     assert cyclic.status == "partial"
     assert cyclic.media_ids == result.media_ids
+    assert graph.resolve_playback(69383396).play == cyclic
 
 
 def test_mixed_event_only_plays_explicit_target() -> None:
@@ -53,6 +58,10 @@ def test_mixed_event_only_plays_explicit_target() -> None:
     assert original.status == "unsupported"
     assert original.media_ids == ()
     assert original.referenced_ids == (100953720, 762117690)
+    playback = graph.resolve_playback(445976784, bank=bank.filename)
+    assert playback.resolution == original
+    assert playback.play.media_ids == (762117690,)
+    assert not playback.control_only
 
 
 @pytest.mark.parametrize(

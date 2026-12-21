@@ -1,18 +1,25 @@
-//! 只处理调用方提供的内存数据，文件所有权与格式诊断留在 Python。
+//! CPython 绑定。格式和求解规则由 league-tools-core 和 league-tools-media 实现。
 use pyo3::prelude::*;
 
-mod archive;
+mod bin;
+mod bnk;
 mod bridge;
+mod codec;
 mod hash;
 mod mapping;
-mod model;
-mod parse;
+mod source;
+mod wad;
+mod wpk;
+mod writer;
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    archive::register(m)?;
+    bin::register(m)?;
+    bnk::register(m)?;
     bridge::register(m)?;
     hash::register(m)?;
-    m.add_function(wrap_pyfunction!(mapping::map_events, m)?)?;
-    Ok(())
+    mapping::register(m)?;
+    wad::register(m)?;
+    wpk::register(m)?;
+    writer::register(m)
 }

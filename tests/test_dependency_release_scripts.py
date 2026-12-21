@@ -18,19 +18,18 @@ def _load_script(name: str) -> ModuleType:
     return module
 
 
-def test_dependency_automation_config_groups_runtime_and_blocks_dev_updates() -> None:
+def test_dependency_automation_blocks_dev_updates_in_native_package() -> None:
     dependabot = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
     automerge = (ROOT / ".github" / "workflows" / "dependabot-automerge.yml").read_text(
         encoding="utf-8"
     )
 
     assert 'package-ecosystem: "github-actions"' not in dependabot
-    assert "runtime-dependencies:" in dependabot
-    for name in ["xxhash", "zstd"]:
-        assert f'- "{name}"' in dependabot
+    assert "runtime-dependencies:" not in dependabot
     assert "development-dependencies:" in dependabot
-    for name in ["psutil", "pytest", "lxml", "tomli"]:
-        assert f'- "{name}"' in dependabot
+    development = dependabot.split("development-dependencies:", 1)[1]
+    for name in ["psutil", "pytest", "lxml", "tomli", "xxhash", "zstd"]:
+        assert f'- "{name}"' in development
 
     assert "runtimeGroupUpdate" in automerge
     assert "runtimeGroupUpdate &&" in automerge

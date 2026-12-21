@@ -24,12 +24,12 @@ BIN文件(音频部分)
 ### 数据类型
 
 #### StringHash
-存储事件名称和对应的FNV-1a哈希值：
+存储事件名及其 32 位 FNV-1 哈希。逐个字符转小写后使用 Unicode 码点，先乘再异或，单个字符转为多个码点时报告错误。
 ```python
 @dataclass
 class StringHash:
     string: str          # 事件名称 (如 "Play_vo_Annie_Move1")
-    hash: int           # FNV-1a哈希值
+    hash: int           # FNV-1哈希值
     container_id: int   # 容器ID (扩展用途)
     switch_id: int      # 切换ID (扩展用途)
     sound_index: int    # 声音索引 (扩展用途)

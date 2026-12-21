@@ -1,7 +1,6 @@
-use pyo3::prelude::*;
 use std::collections::HashMap;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Action {
     pub kind: u16,
     pub target: u32,
@@ -31,12 +30,27 @@ pub enum Node {
     Unknown(u8),
 }
 
-/// 单段 HIRC 的只读数据。查找走哈希表，投影成 Python 字典时保留文件顺序。
-#[pyclass(frozen, module = "league_tools._native")]
+/// 单个来源的所有 HIRC 对象。查找走哈希表，投影时保留文件顺序。
 #[derive(Default)]
 pub struct Bank {
+    pub version: Option<u32>,
+    pub restored_crlf: u32,
     pub bank_id: Option<u32>,
     pub bank_type: Option<u32>,
     pub nodes: HashMap<u32, Node>,
     pub order: Vec<u32>,
+}
+
+impl Bank {
+    /// 只枚举已确认版本的 Sound 声明，保留指向相同媒体的不同对象。
+    pub fn prefetch_sounds(&self) -> impl Iterator<Item = (u32, u32, u8)> + '_ {
+        self.order.iter().filter_map(|&id| match self.nodes[&id] {
+            Node::Sound { source, stream }
+                if league_tools_media::is_prefetch_sound(self.version?, stream, source) =>
+            {
+                Some((id, source, stream))
+            }
+            _ => None,
+        })
+    }
 }

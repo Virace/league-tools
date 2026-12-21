@@ -15,6 +15,26 @@ pub fn declared_size(header: &[u8]) -> Option<u64> {
     (size >= 4).then_some(u64::from(size) + 8)
 }
 
+/// 只说明物理长度与外层声明的关系，不保证媒体可解码。
+pub fn status(length: u64, declared: Option<u64>) -> &'static str {
+    match declared {
+        None => "unknown",
+        Some(n) if length < n => "short",
+        Some(n) if length == n => "complete",
+        Some(_) => "overlong",
+    }
+}
+
+/// 只有非零 ID 且确实短于声明的记录才能用于匹配原件。
+pub fn match_length(media_id: u32, fragment: &[u8]) -> Option<u64> {
+    declared_size(fragment).filter(|&n| media_id != 0 && n > fragment.len() as u64)
+}
+
+/// 目录长度不符时无需请求候选正文。命中时只读与短位置等长的前缀。
+pub fn candidate_prefix(fragment_len: usize, expected: u64, candidate: u64) -> Option<usize> {
+    (expected == candidate).then_some(fragment_len)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Comparison {
     Unknown,
@@ -22,6 +42,18 @@ pub enum Comparison {
     Different,
     HashOnly,
     Exact,
+}
+
+impl Comparison {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::LengthMismatch => "length_mismatch",
+            Self::Different => "different",
+            Self::HashOnly => "hash_only",
+            Self::Exact => "exact",
+        }
+    }
 }
 
 /// fragment 必须是短位置的全部原件。候选可以只提供等长前缀，size 取自实际目录。
@@ -32,10 +64,10 @@ pub fn compare_wem(fragment: &[u8], candidate: &[u8], size: u64) -> Comparison {
     if expected <= fragment.len() as u64 || candidate.len() as u64 > size {
         return Comparison::Unknown;
     }
-    if size != expected {
+    let Some(length) = candidate_prefix(fragment.len(), expected, size) else {
         return Comparison::LengthMismatch;
-    }
-    let Some(prefix) = candidate.get(..fragment.len()) else {
+    };
+    let Some(prefix) = candidate.get(..length) else {
         return Comparison::Unknown;
     };
     if fragment == prefix {

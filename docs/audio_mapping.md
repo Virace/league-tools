@@ -6,11 +6,9 @@
 
 只生成双向映射时，调用 `AudioEventMapper.map_banks(events_input, banks)`。第一个参数接受已解析的 `BIN` 或事件名列表，第二个参数按来源名称组织完整 BNK，可以混用路径、字节和可定位的二进制流。读取从流开头开始，调用方负责关闭自己的流。不同 Bank 的相同对象 ID 分开处理，跨库 Play 只跟随唯一匹配的显式引用。返回的 `AudioMapping` 不依赖输入流或原生图。
 
-已有可修改的图时，使用 `AudioEventMapper(events_input, hirc).build_mapping()`。每次都按当前图计算，追加 Bank 或修改动作后可重新调用。两种方式都合并同名事件可达的引用媒体，不展开仅用于结构归属的分支。单条事件的播放、诊断和消歧见[接口说明](native_audio_migration.md)。
+已有图时使用 `AudioEventMapper(events_input, hirc).build_mapping()`，追加 Bank 后可重新调用。直接映射和已有图查询共用 Rust 求解器。批量结果合并同名事件可达的引用媒体，保留停止等控制动作引用的目标，不展开仅用于结构归属的分支。已解析的图只读，修改 Python 投影视图不会改变后续查询。
 
-从 2.2.0 起，若批量映射必须使用 Rust，请在首次使用加速功能前[选择 `rust` 模式](api_basics.md#选择加速后端)，然后调用 `map_banks()`。
-例如，一个库缺少 HIRC 时，默认的 `auto` 会在 Python 图上完成混合求解，`rust` 则抛出 `RustBackendError`。
-`NativeHIRC` 的名称并不表示当前启用了 Rust。可编辑图的 `build_mapping()` 和详细查询始终按 Python 对象的当前状态求解。
+播放查询请用 `graph.resolve_playback(event_id, bank=path)`。结果分别提供原始诊断、播放分支、纯控制与嵌套事件证据。核对物理位置后可附上 `missing_media` 查找配套库证据。详见[来源、播放与消歧](native_audio_migration.md#从事件到可播放候选)。
 
 对应的常见对象关系如下。
 
@@ -45,8 +43,8 @@ mapping, refs = AudioEventMapper.map_banks_with_prefetch(
 media_ids = {ref.media_id for ref in refs["sfx"]}
 ```
 
-该入口与 `map_banks` 共用一次解析和相同的后端约束，额外按输入库名返回声明。
-已有可编辑图时直接调用 `hirc.banks[name].prefetch_refs()`，读取当前图，无需再打开事件库。
+该入口在构建双向映射的同一次解析中额外按输入库名返回声明。
+已有图时可调用 `hirc.banks[name].prefetch_refs()`，直接读取 Rust 图中的声明。
 两者都按库内顺序保留每个 Sound 的 `sound_id`、`media_id`、`stream_type`、事件库 `version` 和 `bank_id`。
 多个 Sound 可以指向同一媒体。按库和具体目录位置归并，不能跨库仅按 ID 去重。
 
@@ -401,7 +399,7 @@ print(f"平均每事件音频数: {stats['avg_sounds_per_event']}")
 ### 🎯 灵活输入支持
 - **BIN文件模式**: 自动遍历 `data → bank_units → events` 提取所有事件
 - **字符串数组模式**: 直接传入事件名称列表，自动计算项目当前事件哈希
-- **向后兼容**: 现有代码无需修改
+- 保留映射与统计接口。后端选择和已解析图的编辑规则见[迁移说明](native_audio_migration.md)。
 
 ### 🔄 映射合并功能
 - **merge_with()**: 合并多个AudioMapping实例

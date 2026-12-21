@@ -1,16 +1,11 @@
 from __future__ import annotations
 
-import os
 import struct
-import subprocess
-import sys
-from importlib.util import find_spec
 from io import BytesIO
 from pathlib import Path
 
 import pytest
 
-import league_tools as lt
 from league_tools.formats.bnk.native_hirc import NativeHIRC
 from league_tools.tools.audio_mapper import AudioEventMapper
 from league_tools.utils.hash import str_fnv_32
@@ -108,7 +103,8 @@ def test_prefetch_keeps_distinct_sounds_without_named_events() -> None:
     bank = NativeHIRC.from_stream(BytesIO(banks["sfx"]), name="sfx").banks["sfx"]
     assert bank.prefetch_refs() == refs["sfx"]
     bank.sounds[856959277].stream_type = 2
-    assert bank.prefetch_refs() == refs["sfx"][1:]
+    # 已解析对象的 Python 投影只用于查看，不能篡改原始声明。
+    assert bank.prefetch_refs() == refs["sfx"]
 
 
 def _build_random_container_payload(
@@ -223,42 +219,15 @@ def _write_test_bnk(tmp_path: Path) -> Path:
     return path
 
 
-@pytest.mark.parametrize("mode", ["auto", "python", "rust"])
-def test_backend_selection_and_mixed_banks(mode: str) -> None:
-    """独立进程验证导入配置。混入只有 BKHD 的库会令原生批量映射无法执行。"""
-    env = os.environ.copy()
-    env.pop("LEAGUE_TOOLS_BACKEND", None)
-    if mode != "auto":
-        # rust 用例须能在已导入类、尚未解析时覆盖环境变量。
-        env["LEAGUE_TOOLS_BACKEND"] = "python"
-    subprocess.run([sys.executable, "-I", __file__, mode], env=env, check=True)
-
-
-def _check_backend(mode: str) -> None:
-    if mode == "rust":
-        if find_spec("league_tools._native") is None:
-            with pytest.raises(lt.RustBackendError):
-                lt.set_backend("rust")
-            return
-        lt.set_backend("rust")
-    assert lt.get_backend() == mode
+def test_native_mapping_with_mixed_banks_and_unicode() -> None:
+    """仅含 BKHD 的库和未命中的中文名不能阻止有效映射。"""
     event = "Play_vo_Test_Move"
     banks = {"events": _build_native_test_bnk()}
     expected = {event: [90002, 92001]}
     assert AudioEventMapper.map_banks([event], banks).forward_mapping == expected
 
     banks["empty"] = _pack_section(b"BKHD", struct.pack("<IIII", 145, 2, 0, 0))
-    if mode == "rust":
-        with pytest.raises(lt.RustBackendError):
-            AudioEventMapper.map_banks([event], banks)
-        with pytest.raises(lt.RustBackendError):
-            AudioEventMapper.map_banks(["播放"], {"events": banks["events"]})
-    else:
-        assert AudioEventMapper.map_banks([event], banks).forward_mapping == expected
-    if mode == "python":
-        assert "league_tools._native" not in sys.modules
-    with pytest.raises(RuntimeError):
-        lt.set_backend("python" if mode != "python" else "auto")
+    assert AudioEventMapper.map_banks([event, "播放"], banks).forward_mapping == expected
 
 
 def test_native_hirc_parses_minimal_graph(tmp_path: Path) -> None:
@@ -295,7 +264,3 @@ def test_audio_event_mapper_supports_native_hirc(tmp_path: Path, direct: bool) -
     assert mapping.find_sounds_by_event_name("Play_vo_Test_Attack") == [90001, 91001, 91002]
     assert mapping.find_sounds_by_event_name("Play_vo_Test_Move") == [90002, 92001]
     assert mapping.find_sounds_by_event_name("Play_vo_Test_Unknown") == []
-
-
-if __name__ == "__main__":
-    _check_backend(sys.argv[1])

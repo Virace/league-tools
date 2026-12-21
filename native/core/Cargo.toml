@@ -1,0 +1,17 @@
+[package]
+name = "league-tools-core"
+version = "0.1.0"
+description = "WAD, BIN, BNK, WPK and Wwise event handling for league-tools"
+license.workspace = true
+repository.workspace = true
+edition = "2021"
+publish = false
+
+[features]
+writer = ["dep:tempfile", "dep:zstd"]
+
+[dependencies]
+league-tools-media = { path = "../media" }
+xxhash-rust = { version = "0.8", features = ["xxh3", "xxh64"] }
+tempfile = { version = "3.27", default-features = false, optional = true }
+zstd = { version = "0.13", default-features = false, optional = true }
