@@ -1,7 +1,11 @@
 {
   "name": "league-tools-web",
-  "version": "3.0.0-dev.0",
-  "private": true,
+  "version": "3.0.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Virace/league-tools.git",
+    "directory": "web"
+  },
   "type": "module",
   "license": "GPL-3.0-only",
   "files": ["dist/*.wasm", "dist/*.js", "dist/*.d.ts", "dist/LICENSE", "dist/THIRD_PARTY_NOTICES.txt"],

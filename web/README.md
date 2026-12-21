@@ -1,10 +1,12 @@
-# league-tools Web 开发版
+# league-tools-web
 
 TypeScript 绑定读取 WAD、BIN、BNK 和 WPK，查询 Wwise 事件，比较 WEM 预加载片段。格式和求解规则来自同仓的 Rust 核心。Web 只读，应用控制文件授权、网络、解压、缓存、取消和音频解码。库不会自行请求 Wasm、客户端内容或解压器。
 
-## 构建
+正式版发布后，通过 `npm install league-tools-web` 安装。Web 独立发版，版本号与 Python 分开管理。维护者参阅[发布流程](https://github.com/Virace/league-tools/blob/package/docs/release_workflow.md#web-发布到-npm)。
 
-在仓库根目录使用带 `wasm32-unknown-unknown` 目标的 Rust、Node.js 和 npm。开发时使用 Rust 1.100.1 和 Node.js 24.22.2。包为本地私有开发包，未发布 npm 包。
+## 本地构建
+
+在仓库根目录使用带 `wasm32-unknown-unknown` 目标的 Rust、Node.js 和 npm。开发时使用 Rust 1.100.1 和 Node.js 24.22.2。
 
 ```powershell
 npm --prefix web ci --ignore-scripts
@@ -20,7 +22,7 @@ npm pack ./web --ignore-scripts
 
 完整构建在 `web/dist` 生成 ES 模块、类型声明、11 个预设 Wasm 以及对应的 `*.inline.js`。可用 `+` 连接入口名另建合包。每个 Wasm 的导入列表均为空。不同功能可以共用一个实例，页面只需要加载使用的入口。`npm pack` 会收录已构建的所有入口、类型及许可证，打包前检查 `web/dist` 中的自选合包也已重建。
 
-使用方运行 `npm install ./league-tools-web-3.0.0-dev.0.tgz`，从 `league-tools-web` 或 `league-tools-web/media` 等子路径导入。二进制文件可通过 `league-tools-web/wpk.wasm` 等路径交给打包器，静态页面可直接部署所需的 `dist` 文件。库没有运行时 npm 依赖。
+本地试装可运行 `npm install ./league-tools-web-3.0.0.tgz`，按实际版本替换文件名。从 `league-tools-web` 或 `league-tools-web/media` 等子路径导入。二进制文件可通过 `league-tools-web/wpk.wasm` 等路径交给打包器，静态页面可直接部署所需的 `dist` 文件。库没有运行时 npm 依赖。
 
 | 入口 | 适用输入 | 工厂 | Wasm 字节 | gzip | Brotli |
 | --- | --- | --- | ---: | ---: | ---: |
