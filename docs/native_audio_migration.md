@@ -1,5 +1,12 @@
 # 事件与媒体接口迁移
 
+## Python 3.0.0 发布说明
+
+- Python 统一使用 Rust 原生扩展，移除纯 Python 后端及切换入口。安装包不再依赖 Python 的 xxhash 和 zstd。
+- [WAD](formats_wad.md) 支持按区间读取和独立目录快照。比较时省略 `paths` 或传 `None` 选择全部，空列表不选任何路径，字符串表示单个路径。线程安全的区间源可声明 `concurrent_reads = True`。本地路径提供 `file_identity` 和 `requested_bytes`。
+- `resolve_playback` 区分播放分支和控制动作。`EventResult.missing_banks` 和 `media_sources` 按边保留缺失引用与媒体声明，便于核对同号来源。
+- 用 `league_tools.FormatError` 捕获格式错误。读取回调的异常原样传播，包括 HIRC 解析期间的来源错误。
+
 ## 从 2.3.0 迁移到 3.0
 
 3.0 的 Python 包加载 Rust 扩展，Web 使用同一解析和求解核心。旧项目如依赖纯 Python、后端开关或直接编辑已解析的图，请在适配前固定 `league-tools==2.3.0`。

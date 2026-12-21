@@ -4,7 +4,7 @@
 
 ## 发布前验证
 
-在 `test` 核对版本和变更范围，确认 `pyproject.toml` 与 `uv.lock` 一致。`3.0.0.dev0` 用于本地开发，正式发布前须将版本改为 `X.Y.Z` 并运行 `uv lock`。检查 GitHub 标签和 PyPI，避免重复发布已有版本。
+在 `test` 核对版本和变更范围，确认 `pyproject.toml` 与 `uv.lock` 一致。Python 正式版使用 `X.Y.Z`，修改版本后运行 `uv lock`。Web 包独立管理版本，不随 Python 发布。检查 GitHub 标签和 PyPI，避免重复发布已有版本。
 
 ```sh
 git status --short --branch

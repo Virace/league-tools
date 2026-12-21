@@ -153,7 +153,7 @@ with manifest.open(name) as source, WAD.from_source(source) as wad:
 
 路径和 ID 取自清单 `71598DE0893FA296`。读取时保持外层清单和流打开。仅在调用方提供的源需要时才访问网络，清单下载量、Bundle 压缩正文和 WAD 逻辑读取量应分别统计。
 
-配套的 RiotManifest 3.0 开发版可用 `pair.game.open()` 打开已配对的清单。文件源的 `version` 会检查当前窗口、父源和清单。任一上层关闭后，再查活动目录、导出新快照或读取已解压窗口都会抛出原来的 `ManifestError`，即使内容已缓存。换版时重新打开文件。由应用保留清单 ID 和文件名。
+配套的 RiotManifest 3.0 可用 `pair.game.open()` 打开已配对的清单。文件源的 `version` 会检查当前窗口、父源和清单。任一上层关闭后，再查活动目录、导出新快照或读取已解压窗口都会抛出原来的 `ManifestError`，即使内容已缓存。换版时重新打开文件。由应用保留清单 ID 和文件名。
 
 ### 比较只读目录
 
