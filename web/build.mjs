@@ -26,7 +26,7 @@ const profiles = new Map([
   ['bin', 'bin'], ['graph', 'graph'],
   ['wpk', 'wpk'], ['bnk', 'bnk'],
   ['wem', 'wem'], ['events', 'events'], ['media', 'media'], ['wad', 'wad'],
-  ['audio', 'events,media'], ['all', 'events,media,wad'],
+  ['diff', 'wad,diff'], ['audio', 'events,media'], ['all', 'events,media,wad,diff'],
 ]);
 const requested = process.argv.slice(2);
 mkdirSync(dist, { recursive: true });
@@ -67,11 +67,9 @@ for (const name of requested.length ? requested : profiles.keys()) {
     throw new Error('未知或重复的构建入口 ' + name);
   }
   const profile = [...new Set(parts.flatMap(part => profiles.get(part).split(',')))].join(',');
-  // 同一工具链对照：仅独立 WEM 用 s 时比 z 小，含目录和图的入口继续用 z。
-  const env = name === 'wem' ? { ...process.env, CARGO_PROFILE_WEB_OPT_LEVEL: 's' } : process.env;
   execFileSync('cargo', ['build', ...cargo, '--config', config, '-p', 'league-tools-wasm', '--target',
     'wasm32-unknown-unknown', '--profile', 'web', '--no-default-features',
-    '--features', profile], { cwd: root, stdio: 'inherit', env });
+    '--features', profile], { cwd: root, stdio: 'inherit' });
   const raw = readFileSync(wasm);
   const module = binaryen.readBinary(raw);
   module.setFeatures(features);

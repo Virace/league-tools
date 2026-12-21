@@ -361,7 +361,8 @@ pub fn map_named(banks: &[&Bank], events: &[(&str, u32)]) -> AudioMapping {
     }
 
     // 按事件名顺序回填，同时保留媒体第一次出现的次序。
-    let mut positions = std::collections::HashMap::new();
+    let mut positions = std::collections::HashMap::with_capacity(mapping.forward.len());
+    mapping.reverse.reserve(mapping.forward.len());
     for (index, ids) in &mapping.forward {
         for &id in ids {
             let pos = positions.entry(id).or_insert_with(|| {

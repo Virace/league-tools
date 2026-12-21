@@ -4,6 +4,8 @@
 
 WPK文件是英雄联盟使用的音频资源封装格式，专门用于打包多个WEM音频文件。WPK文件提供了简单高效的音频文件集合管理，支持文件名存储和批量音频提取功能。
 
+本地路径打开的 WAD 中，未压缩的 WPK 可在同一文件句柄上直接解析目录，无需先提取整个条目。压缩条目和远程区间源仍按窗口请求数据。Rust 对每份目录集中保存解码后的文件名，访问 `files` 时才展开全部 Python 记录。已知唯一媒体 ID 时直接调用 `read_wem(id)` 即可，存在重复 ID 时用 `find_media(id)` 选定记录。
+
 ## 文件结构
 
 ### 基本格式
@@ -43,13 +45,13 @@ WPK文件
 @dataclass
 class WemFile:
     """WEM音频文件数据类"""
-    
-    id: int                          # WEM文件ID
-    offset: int                      # 在源文件中的偏移
-    length: int                      # 文件长度
-    filename: Optional[str] = None   # 文件名 (从WPK中读取)
-    data: Optional[bytes] = None     # 文件数据
-    
+
+    id: int  # WEM文件ID
+    offset: int  # 在源文件中的偏移
+    length: int  # 文件长度
+    filename: Optional[str] = None  # 文件名 (从WPK中读取)
+    data: Optional[bytes] = None  # 文件数据
+
     def save_file(self, path, wem=True, vgmstream_cli=None):
         """保存WEM文件，可选转换为其他音频格式"""
 ```
@@ -78,15 +80,15 @@ from league_tools.formats.wpk.parser import WPKHeaderError, WPKFormatError
 
 # 解析WPK文件
 try:
-    wpk = WPK('audio_pack.wpk')
-    
-    # 获取基本信息  
+    wpk = WPK("audio_pack.wpk")
+
+    # 获取基本信息
     print(f"WPK版本: {wpk.version}")
     print(f"文件数量: {wpk.file_count}")
-    
+
     # 遍历WEM文件
     for i, wem_file in enumerate(wpk.files):
-        print(f"文件 {i+1}:")
+        print(f"文件 {i + 1}:")
         print(f"  文件名: {wem_file.filename}")
         print(f"  大小: {wem_file.length:,} 字节")
         print(f"  偏移: {wem_file.offset}")
@@ -107,7 +109,8 @@ except FileNotFoundError:
 wem_files = wpk.extract_files()
 
 import os
-output_dir = 'extracted_wem'
+
+output_dir = "extracted_wem"
 os.makedirs(output_dir, exist_ok=True)
 
 for wem_file in wem_files:
@@ -116,7 +119,7 @@ for wem_file in wem_files:
         output_path = os.path.join(output_dir, wem_file.filename)
     else:
         output_path = os.path.join(output_dir, f"file_{wem_file.id}.wem")
-    
+
     # 保存WEM文件
     wem_file.save_file(output_path)
     print(f"已提取: {output_path}")
@@ -131,7 +134,9 @@ pattern = "*.wem"  # 提取所有WEM文件
 # pattern = "*voice*"  # 提取包含voice的文件
 
 for wem_file in wpk.files:
-    if wem_file.filename and fnmatch.fnmatch(wem_file.filename.lower(), pattern.lower()):
+    if wem_file.filename and fnmatch.fnmatch(
+        wem_file.filename.lower(), pattern.lower()
+    ):
         output_path = f"filtered/{wem_file.filename}"
         os.makedirs(os.path.dirname(output_path), exist_ok=True)
         wem_file.save_file(output_path)
@@ -162,9 +167,13 @@ vgmstream_path = "vgmstream-cli.exe"  # Windows
 
 for wem_file in wpk.files:
     # 转换为OGG格式
-    base_name = wem_file.filename.rsplit('.', 1)[0] if wem_file.filename else f"file_{wem_file.id}"
+    base_name = (
+        wem_file.filename.rsplit(".", 1)[0]
+        if wem_file.filename
+        else f"file_{wem_file.id}"
+    )
     ogg_path = f"converted/{base_name}.ogg"
-    
+
     try:
         # save_file方法会自动调用vgmstream进行转换
         wem_file.save_file(ogg_path, wem=False, vgmstream_cli=vgmstream_path)
@@ -175,43 +184,44 @@ for wem_file in wpk.files:
 
 #### 批量转换
 ```python
-def batch_convert_wpk(wpk_path, output_dir, target_format='ogg', vgmstream_cli=None):
+def batch_convert_wpk(wpk_path, output_dir, target_format="ogg", vgmstream_cli=None):
     """批量转换WPK中的音频文件"""
-    
+
     wpk = WPK(wpk_path)
     os.makedirs(output_dir, exist_ok=True)
-    
+
     success_count = 0
     error_count = 0
-    
+
     for wem_file in wpk.files:
         try:
             # 生成输出文件名
             if wem_file.filename:
-                base_name = wem_file.filename.rsplit('.', 1)[0]
+                base_name = wem_file.filename.rsplit(".", 1)[0]
             else:
                 base_name = f"file_{wem_file.id}"
-            
+
             output_path = os.path.join(output_dir, f"{base_name}.{target_format}")
-            
+
             # 转换文件
-            if target_format == 'wem':
+            if target_format == "wem":
                 wem_file.save_file(output_path, wem=True)
             else:
                 wem_file.save_file(output_path, wem=False, vgmstream_cli=vgmstream_cli)
-            
+
             success_count += 1
             print(f"✓ {output_path}")
-            
+
         except Exception as e:
             error_count += 1
             print(f"✗ {wem_file.filename or f'file_{wem_file.id}'}: {e}")
-    
+
     print(f"\n转换完成: {success_count} 成功, {error_count} 失败")
     return success_count, error_count
 
+
 # 使用批量转换
-batch_convert_wpk('audio_pack.wpk', 'converted_audio', 'ogg', 'vgmstream-cli')
+batch_convert_wpk("audio_pack.wpk", "converted_audio", "ogg", "vgmstream-cli")
 ```
 
 ### 高级功能示例
@@ -222,106 +232,104 @@ class WPKAnalyzer:
     def __init__(self, wpk_path):
         self.wpk = WPK(wpk_path)
         self.stats = {}
-    
+
     def analyze_file_sizes(self):
         """分析文件大小分布"""
         sizes = [wem.length for wem in self.wpk.files]
-        
-        self.stats['sizes'] = {
-            'total_files': len(sizes),
-            'total_size': sum(sizes),
-            'avg_size': sum(sizes) / len(sizes) if sizes else 0,
-            'min_size': min(sizes) if sizes else 0,
-            'max_size': max(sizes) if sizes else 0,
-            'median_size': sorted(sizes)[len(sizes)//2] if sizes else 0
+
+        self.stats["sizes"] = {
+            "total_files": len(sizes),
+            "total_size": sum(sizes),
+            "avg_size": sum(sizes) / len(sizes) if sizes else 0,
+            "min_size": min(sizes) if sizes else 0,
+            "max_size": max(sizes) if sizes else 0,
+            "median_size": sorted(sizes)[len(sizes) // 2] if sizes else 0,
         }
-        
-        return self.stats['sizes']
-    
+
+        return self.stats["sizes"]
+
     def analyze_file_names(self):
         """分析文件名模式"""
         extensions = {}
         patterns = {}
-        
+
         for wem_file in self.wpk.files:
             if not wem_file.filename:
                 continue
-            
+
             # 统计扩展名
-            ext = wem_file.filename.split('.')[-1].lower()
+            ext = wem_file.filename.split(".")[-1].lower()
             extensions[ext] = extensions.get(ext, 0) + 1
-            
+
             # 分析文件名模式 (简单分类)
             filename_lower = wem_file.filename.lower()
-            if 'voice' in filename_lower or 'vo' in filename_lower:
-                patterns['voice'] = patterns.get('voice', 0) + 1
-            elif 'sfx' in filename_lower or 'sound' in filename_lower:
-                patterns['sfx'] = patterns.get('sfx', 0) + 1
-            elif 'music' in filename_lower or 'bgm' in filename_lower:
-                patterns['music'] = patterns.get('music', 0) + 1
+            if "voice" in filename_lower or "vo" in filename_lower:
+                patterns["voice"] = patterns.get("voice", 0) + 1
+            elif "sfx" in filename_lower or "sound" in filename_lower:
+                patterns["sfx"] = patterns.get("sfx", 0) + 1
+            elif "music" in filename_lower or "bgm" in filename_lower:
+                patterns["music"] = patterns.get("music", 0) + 1
             else:
-                patterns['other'] = patterns.get('other', 0) + 1
-        
-        self.stats['filenames'] = {
-            'extensions': extensions,
-            'patterns': patterns
-        }
-        
-        return self.stats['filenames']
-    
+                patterns["other"] = patterns.get("other", 0) + 1
+
+        self.stats["filenames"] = {"extensions": extensions, "patterns": patterns}
+
+        return self.stats["filenames"]
+
     def find_largest_files(self, count=10):
         """查找最大的文件"""
         sorted_files = sorted(self.wpk.files, key=lambda f: f.length, reverse=True)
         return sorted_files[:count]
-    
+
     def find_smallest_files(self, count=10):
         """查找最小的文件"""
         sorted_files = sorted(self.wpk.files, key=lambda f: f.length)
         return sorted_files[:count]
-    
+
     def generate_report(self):
         """生成分析报告"""
         size_stats = self.analyze_file_sizes()
         name_stats = self.analyze_file_names()
         largest = self.find_largest_files(5)
-        
+
         report = []
         report.append(f"WPK文件分析报告")
         report.append("=" * 40)
         report.append(f"版本: {self.wpk.version}")
         report.append(f"文件数量: {self.wpk.file_count}")
-        
+
         # 大小统计
         report.append(f"\n文件大小统计:")
         report.append(f"  总大小: {size_stats['total_size']:,} 字节")
         report.append(f"  平均大小: {size_stats['avg_size']:,.0f} 字节")
         report.append(f"  最大文件: {size_stats['max_size']:,} 字节")
         report.append(f"  最小文件: {size_stats['min_size']:,} 字节")
-        
+
         # 文件名统计
         report.append(f"\n文件扩展名:")
-        for ext, count in name_stats['extensions'].items():
+        for ext, count in name_stats["extensions"].items():
             report.append(f"  .{ext}: {count} 个文件")
-        
+
         report.append(f"\n文件类型分布:")
-        for pattern, count in name_stats['patterns'].items():
+        for pattern, count in name_stats["patterns"].items():
             report.append(f"  {pattern}: {count} 个文件")
-        
+
         # 最大文件
         report.append(f"\n最大的5个文件:")
         for i, wem_file in enumerate(largest, 1):
             name = wem_file.filename or f"file_{wem_file.id}"
             report.append(f"  {i}. {name}: {wem_file.length:,} 字节")
-        
+
         return "\n".join(report)
 
+
 # 使用分析器
-analyzer = WPKAnalyzer('audio_pack.wpk')
+analyzer = WPKAnalyzer("audio_pack.wpk")
 report = analyzer.generate_report()
 print(report)
 
 # 保存报告
-with open('wpk_analysis.txt', 'w', encoding='utf-8') as f:
+with open("wpk_analysis.txt", "w", encoding="utf-8") as f:
     f.write(report)
 ```
 
@@ -331,62 +339,66 @@ class WPKComparator:
     def __init__(self, wpk1_path, wpk2_path):
         self.wpk1 = WPK(wpk1_path)
         self.wpk2 = WPK(wpk2_path)
-    
+
     def compare_file_lists(self):
         """比较两个WPK的文件列表"""
         files1 = {wem.filename for wem in self.wpk1.files if wem.filename}
         files2 = {wem.filename for wem in self.wpk2.files if wem.filename}
-        
+
         return {
-            'common': files1 & files2,
-            'only_in_first': files1 - files2,
-            'only_in_second': files2 - files1
+            "common": files1 & files2,
+            "only_in_first": files1 - files2,
+            "only_in_second": files2 - files1,
         }
-    
+
     def compare_file_sizes(self):
         """比较相同文件的大小差异"""
-        files1_dict = {wem.filename: wem.length for wem in self.wpk1.files if wem.filename}
-        files2_dict = {wem.filename: wem.length for wem in self.wpk2.files if wem.filename}
-        
+        files1_dict = {
+            wem.filename: wem.length for wem in self.wpk1.files if wem.filename
+        }
+        files2_dict = {
+            wem.filename: wem.length for wem in self.wpk2.files if wem.filename
+        }
+
         size_diffs = {}
         for filename in files1_dict:
             if filename in files2_dict:
                 diff = files2_dict[filename] - files1_dict[filename]
                 if diff != 0:
                     size_diffs[filename] = {
-                        'file1_size': files1_dict[filename],
-                        'file2_size': files2_dict[filename],
-                        'difference': diff
+                        "file1_size": files1_dict[filename],
+                        "file2_size": files2_dict[filename],
+                        "difference": diff,
                     }
-        
+
         return size_diffs
-    
+
     def generate_comparison_report(self):
         """生成比较报告"""
         file_comparison = self.compare_file_lists()
         size_comparison = self.compare_file_sizes()
-        
+
         report = []
         report.append("WPK文件比较报告")
         report.append("=" * 40)
         report.append(f"文件1: {self.wpk1.file_count} 个文件")
         report.append(f"文件2: {self.wpk2.file_count} 个文件")
-        
+
         report.append(f"\n文件列表比较:")
         report.append(f"  共同文件: {len(file_comparison['common'])} 个")
         report.append(f"  仅在文件1: {len(file_comparison['only_in_first'])} 个")
         report.append(f"  仅在文件2: {len(file_comparison['only_in_second'])} 个")
-        
-        if file_comparison['only_in_first']:
+
+        if file_comparison["only_in_first"]:
             report.append(f"\n仅在文件1中的文件:")
-            for filename in sorted(file_comparison['only_in_first']):
+            for filename in sorted(file_comparison["only_in_first"]):
                 report.append(f"    {filename}")
-        
-        if file_comparison['only_in_second']:
+
+        if file_comparison["only_in_second"]:
             report.append(f"\n仅在文件2中的文件:")
-            for filename in sorted(file_comparison['only_in_second']):
+            for filename in sorted(file_comparison["only_in_second"]):
                 report.append(f"    {filename}")
-        
+
         if size_comparison:
             report.append(f"\n大小有差异的文件:")
             for filename, info in size_comparison.items():
@@ -394,11 +406,12 @@ class WPKComparator:
                 report.append(f"      文件1: {info['file1_size']:,} 字节")
                 report.append(f"      文件2: {info['file2_size']:,} 字节")
                 report.append(f"      差异: {info['difference']:+,} 字节")
-        
+
         return "\n".join(report)
 
+
 # 使用比较器
-comparator = WPKComparator('old_audio.wpk', 'new_audio.wpk')
+comparator = WPKComparator("old_audio.wpk", "new_audio.wpk")
 comparison_report = comparator.generate_comparison_report()
 print(comparison_report)
 ```
@@ -424,64 +437,66 @@ with WPK(stream, strict=False, source=wpk_path) as archive:
 ```python
 def extract_wpk_streaming(wpk_path, output_dir, process_callback=None):
     """流式处理WPK文件，减少内存占用"""
-    
+
     # 只解析头部，不加载所有文件数据
-    with open(wpk_path, 'rb') as f:
+    with open(wpk_path, "rb") as f:
         # 手动解析头部
         header = f.read(4)
-        if header != b'r3d2':
+        if header != b"r3d2":
             raise WPKHeaderError("无效的WPK文件头")
-        
-        version = int.from_bytes(f.read(4), 'little')
-        file_count = int.from_bytes(f.read(4), 'little')
-        
+
+        version = int.from_bytes(f.read(4), "little")
+        file_count = int.from_bytes(f.read(4), "little")
+
         # 读取偏移表
         offsets = []
         for _ in range(file_count):
-            offset = int.from_bytes(f.read(4), 'little')
+            offset = int.from_bytes(f.read(4), "little")
             offsets.append(offset)
-        
+
         os.makedirs(output_dir, exist_ok=True)
-        
+
         # 逐个处理文件
         for i, offset in enumerate(offsets):
             f.seek(offset)
-            
+
             # 读取文件信息
-            data_offset = int.from_bytes(f.read(4), 'little')
-            data_length = int.from_bytes(f.read(4), 'little')
-            filename_length = int.from_bytes(f.read(4), 'little')
-            
+            data_offset = int.from_bytes(f.read(4), "little")
+            data_length = int.from_bytes(f.read(4), "little")
+            filename_length = int.from_bytes(f.read(4), "little")
+
             # 读取文件名
             filename_bytes = f.read(filename_length * 2)
-            filename = filename_bytes.decode('utf-16le').rstrip('\0')
-            
+            filename = filename_bytes.decode("utf-16le").rstrip("\0")
+
             # 读取并保存文件数据
             f.seek(offset + data_offset)
-            
+
             output_path = os.path.join(output_dir, filename)
-            with open(output_path, 'wb') as out_f:
+            with open(output_path, "wb") as out_f:
                 # 分块读取避免大文件占用过多内存
                 remaining = data_length
                 chunk_size = 1024 * 1024  # 1MB chunks
-                
+
                 while remaining > 0:
                     chunk = min(chunk_size, remaining)
                     data = f.read(chunk)
                     out_f.write(data)
                     remaining -= chunk
-            
+
             if process_callback:
                 process_callback(i + 1, file_count, filename)
-        
+
         print(f"流式提取完成: {file_count} 个文件")
+
 
 # 使用流式提取
 def progress_callback(current, total, filename):
     progress = current / total * 100
-    print(f"\r进度: {progress:.1f}% ({current}/{total}) - {filename}", end='')
+    print(f"\r进度: {progress:.1f}% ({current}/{total}) - {filename}", end="")
 
-extract_wpk_streaming('large_audio.wpk', 'streaming_output', progress_callback)
+
+extract_wpk_streaming("large_audio.wpk", "streaming_output", progress_callback)
 ```
 
 ### 并发处理
@@ -489,53 +504,56 @@ extract_wpk_streaming('large_audio.wpk', 'streaming_output', progress_callback)
 def parallel_wpk_processing(wpk_paths, output_base_dir, max_workers=4):
     """并发处理多个WPK文件"""
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    
+
     def process_single_wpk(wpk_path):
         try:
-            wpk_name = os.path.basename(wpk_path).replace('.wpk', '')
+            wpk_name = os.path.basename(wpk_path).replace(".wpk", "")
             output_dir = os.path.join(output_base_dir, wpk_name)
-            
+
             wpk = WPK(wpk_path)
             extracted_count = len(wpk.extract_files())
-            
+
             for wem_file in wpk.files:
                 if wem_file.filename:
                     output_path = os.path.join(output_dir, wem_file.filename)
                     os.makedirs(os.path.dirname(output_path), exist_ok=True)
                     wem_file.save_file(output_path)
-            
+
             return wpk_path, True, extracted_count, None
-            
+
         except Exception as e:
             return wpk_path, False, 0, str(e)
-    
+
     results = []
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         # 提交所有任务
-        future_to_path = {executor.submit(process_single_wpk, path): path for path in wpk_paths}
-        
+        future_to_path = {
+            executor.submit(process_single_wpk, path): path for path in wpk_paths
+        }
+
         # 收集结果
         for future in as_completed(future_to_path):
             path, success, count, error = future.result()
             results.append((path, success, count, error))
-            
+
             if success:
                 print(f"✓ {os.path.basename(path)}: 提取了 {count} 个文件")
             else:
                 print(f"✗ {os.path.basename(path)}: {error}")
-    
+
     success_count = sum(1 for _, success, _, _ in results if success)
     total_files = sum(count for _, success, count, _ in results if success)
-    
+
     print(f"\n并发处理完成:")
     print(f"  成功: {success_count}/{len(wpk_paths)} 个WPK文件")
     print(f"  总提取: {total_files} 个音频文件")
-    
+
     return results
 
+
 # 使用并发处理
-wpk_files = ['audio1.wpk', 'audio2.wpk', 'audio3.wpk']
-results = parallel_wpk_processing(wpk_files, 'parallel_output')
+wpk_files = ["audio1.wpk", "audio2.wpk", "audio3.wpk"]
+results = parallel_wpk_processing(wpk_files, "parallel_output")
 ```
 
 ## 总结

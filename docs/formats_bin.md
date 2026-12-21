@@ -28,11 +28,11 @@ BIN文件(音频部分)
 ```python
 @dataclass
 class StringHash:
-    string: str          # 事件名称 (如 "Play_vo_Annie_Move1")
-    hash: int           # FNV-1哈希值
-    container_id: int   # 容器ID (扩展用途)
-    switch_id: int      # 切换ID (扩展用途)
-    sound_index: int    # 声音索引 (扩展用途)
+    string: str  # 事件名称 (如 "Play_vo_Annie_Move1")
+    hash: int  # FNV-1哈希值
+    container_id: int  # 容器ID (扩展用途)
+    switch_id: int  # 切换ID (扩展用途)
+    sound_index: int  # 声音索引 (扩展用途)
 ```
 
 #### EventData
@@ -40,9 +40,9 @@ class StringHash:
 ```python
 @dataclass
 class EventData:
-    category: str                    # 类别名称 (如 "Annie_Base_VO")
-    events: List[StringHash]         # 该类别的事件列表
-    bank_path: List[str]            # 对应的BNK文件路径
+    category: str  # 类别名称 (如 "Annie_Base_VO")
+    events: List[StringHash]  # 该类别的事件列表
+    bank_path: List[str]  # 对应的BNK文件路径
 ```
 
 #### MusicData
@@ -50,14 +50,14 @@ class EventData:
 ```python
 @dataclass
 class MusicData:
-    theme_music_id: str                      # 主题音乐ID
-    theme_music_transition_id: str           # 主题音乐过渡ID
-    victory_music_id: str                    # 胜利音乐ID
-    defeat_music_id: str                     # 失败音乐ID
-    victory_banner_sound: str                # 胜利横幅音效
-    defeat_banner_sound: str                 # 失败横幅音效
-    ambient_event: str                       # 环境事件
-    unknown_fields: Dict[int, str]           # 未知字段
+    theme_music_id: str  # 主题音乐ID
+    theme_music_transition_id: str  # 主题音乐过渡ID
+    victory_music_id: str  # 胜利音乐ID
+    defeat_music_id: str  # 失败音乐ID
+    victory_banner_sound: str  # 胜利横幅音效
+    defeat_banner_sound: str  # 失败横幅音效
+    ambient_event: str  # 环境事件
+    unknown_fields: Dict[int, str]  # 未知字段
 ```
 
 #### AudioGroup
@@ -65,8 +65,8 @@ class MusicData:
 ```python
 @dataclass
 class AudioGroup:
-    bank_units: List[EventData]      # 银行单元列表
-    music: Optional[MusicData]       # 音乐数据 (可选)
+    bank_units: List[EventData]  # 银行单元列表
+    music: Optional[MusicData]  # 音乐数据 (可选)
 ```
 
 ## 常量定义
@@ -75,24 +75,24 @@ class AudioGroup:
 
 ### 文件标识
 ```python
-HEADER_SIGNATURE = b'PROP'                    # 文件头标记
-SKIN_AUDIO_PROPERTIES = 0x8F7B194F           # 皮肤音频属性
-THEME_MUSIC = 0x53ad3c01                     # 主题音乐标记
+HEADER_SIGNATURE = b"PROP"  # 文件头标记
+SKIN_AUDIO_PROPERTIES = 0x8F7B194F  # 皮肤音频属性
+THEME_MUSIC = 0x53AD3C01  # 主题音乐标记
 ```
 
 ### 结构标记
 ```python
 BANK_UNITS_SIGNATURE = [0x92, 0x9F, 0xF2, 0xF8]  # 银行单元集合
-BANK_UNIT_SIGNATURE = 0xA4416515                   # 单个银行单元
-MUSIC = 0x9f9c4fd4                                 # 音乐结构
+BANK_UNIT_SIGNATURE = 0xA4416515  # 单个银行单元
+MUSIC = 0x9F9C4FD4  # 音乐结构
 ```
 
 ### 字段标记
 ```python
-NAME_SIGNATURE = 0x8D39BDE6                  # 名称字段
-BANK_PATH_SIGNATURE = 0x2A21AD00             # 银行路径字段
-EVENTS_SIGNATURE = 0x12D8E384                # 事件字段
-VOICE_OVER_SIGNATURE = 0x3B13AA4B            # 语音覆盖字段
+NAME_SIGNATURE = 0x8D39BDE6  # 名称字段
+BANK_PATH_SIGNATURE = 0x2A21AD00  # 银行路径字段
+EVENTS_SIGNATURE = 0x12D8E384  # 事件字段
+VOICE_OVER_SIGNATURE = 0x3B13AA4B  # 语音覆盖字段
 ```
 
 ## 解析范围
@@ -108,7 +108,7 @@ VOICE_OVER_SIGNATURE = 0x3B13AA4B            # 语音覆盖字段
 from league_tools import BIN
 
 # 解析BIN文件
-bin_file = BIN('annie_base.bin')
+bin_file = BIN("annie_base.bin")
 
 # 检查文件类型
 print(f"是否为皮肤文件: {bin_file.is_skin}")
@@ -116,7 +116,7 @@ print(f"音频组数量: {len(bin_file.data)}")
 
 # 遍历音频组
 for i, audio_group in enumerate(bin_file.data):
-    print(f"音频组 {i+1}:")
+    print(f"音频组 {i + 1}:")
     print(f"  银行单元数量: {len(audio_group.bank_units)}")
     print(f"  包含音乐数据: {audio_group.music is not None}")
 ```
@@ -159,9 +159,9 @@ for category, events in events_by_category.items():
 if bin_file.is_skin:
     print("皮肤文件特有信息:")
     print(f"主题音乐数量: {len(bin_file.theme_music)}")
-    
+
     for i, theme in enumerate(bin_file.theme_music):
-        print(f"  主题音乐 {i+1}: {theme}")
+        print(f"  主题音乐 {i + 1}: {theme}")
 ```
 
 ### 处理音乐数据
@@ -170,11 +170,11 @@ if bin_file.is_skin:
 for i, audio_group in enumerate(bin_file.data):
     if audio_group.music:
         music = audio_group.music
-        print(f"音频组 {i+1} 的音乐数据:")
+        print(f"音频组 {i + 1} 的音乐数据:")
         print(f"  主题音乐ID: {music.theme_music_id}")
         print(f"  胜利音乐ID: {music.victory_music_id}")
         print(f"  失败音乐ID: {music.defeat_music_id}")
-        
+
         if music.unknown_fields:
             print(f"  未知字段: {len(music.unknown_fields)} 个")
 ```
@@ -190,7 +190,7 @@ print("事件数据JSON:", event_json)
 
 # 整个音频组
 audio_group_dict = bin_file.data[0].to_dict()
-with open('audio_group.json', 'w', encoding='utf-8') as f:
+with open("audio_group.json", "w", encoding="utf-8") as f:
     json.dump(audio_group_dict, f, ensure_ascii=False, indent=2)
 ```
 
@@ -237,20 +237,20 @@ class CustomBINProcessor:
     def __init__(self, bin_file_path):
         self.bin_file = BIN(bin_file_path)
         self.event_stats = {}
-    
+
     def analyze_events(self):
         """分析事件分布"""
         for audio_group in self.bin_file.data:
             for bank_unit in audio_group.bank_units:
                 category = bank_unit.category
                 event_count = len(bank_unit.events)
-                
+
                 if category not in self.event_stats:
                     self.event_stats[category] = 0
                 self.event_stats[category] += event_count
-        
+
         return self.event_stats
-    
+
     def find_events_by_pattern(self, pattern: str):
         """根据模式查找事件"""
         matched_events = []
@@ -258,17 +258,20 @@ class CustomBINProcessor:
             for bank_unit in audio_group.bank_units:
                 for event in bank_unit.events:
                     if pattern.lower() in event.string.lower():
-                        matched_events.append({
-                            'category': bank_unit.category,
-                            'event': event.string,
-                            'hash': event.hash
-                        })
+                        matched_events.append(
+                            {
+                                "category": bank_unit.category,
+                                "event": event.string,
+                                "hash": event.hash,
+                            }
+                        )
         return matched_events
 
+
 # 使用示例
-processor = CustomBINProcessor('annie_base.bin')
+processor = CustomBINProcessor("annie_base.bin")
 stats = processor.analyze_events()
-move_events = processor.find_events_by_pattern('move')
+move_events = processor.find_events_by_pattern("move")
 ```
 
 ## 总结

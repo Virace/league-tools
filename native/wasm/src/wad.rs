@@ -68,6 +68,35 @@ pub extern "C" fn wad_hash() -> u64 {
 }
 
 #[no_mangle]
+pub extern "C" fn wad_snapshot(id: u32) -> i32 {
+    finish(get(&WADS, id).map(|wad| wad.dir.rows().to_vec()))
+}
+
+#[cfg(feature = "diff")]
+#[no_mangle]
+pub extern "C" fn wad_diff(split: usize, a: u8, b: u8, c: u8, d: u8) -> i32 {
+    let data = bytes();
+    let compare = || {
+        let (left, right) = data.split_at_checked(split).ok_or("WAD 快照长度无效")?;
+        let old = Directory::from_snapshot(a, b, left)?;
+        let new = Directory::from_snapshot(c, d, right)?;
+        let mut out = Out::default();
+        old.diff(&new, |hash, change, before, after| {
+            out.0.extend(hash.to_le_bytes());
+            out.0.push(change as u8);
+            for indices in [before, after] {
+                out.count(indices.len());
+                for &ordinal in indices {
+                    out.count(ordinal);
+                }
+            }
+        });
+        Ok(out.0)
+    };
+    finish(compare())
+}
+
+#[no_mangle]
 pub extern "C" fn wad_entries(id: u32, hash: u64, all: bool) -> i32 {
     finish(get(&WADS, id).and_then(|wad| {
         let mut out = Out::default();

@@ -18,24 +18,27 @@ npm --prefix web run wasm -- wad+wpk events+wpk+wad
 npm pack ./web --ignore-scripts
 ```
 
-完整构建在 `web/dist` 生成 ES 模块、类型声明、10 个预设 Wasm 以及对应的 `*.inline.js`。可用 `+` 连接入口名另建合包。每个 Wasm 的导入列表均为空。不同功能可以共用一个实例，页面只需要加载使用的入口。`npm pack` 会收录已构建的所有入口、类型及许可证，打包前检查 `web/dist` 中的自选合包也已重建。
+完整构建在 `web/dist` 生成 ES 模块、类型声明、11 个预设 Wasm 以及对应的 `*.inline.js`。可用 `+` 连接入口名另建合包。每个 Wasm 的导入列表均为空。不同功能可以共用一个实例，页面只需要加载使用的入口。`npm pack` 会收录已构建的所有入口、类型及许可证，打包前检查 `web/dist` 中的自选合包也已重建。
 
 使用方运行 `npm install ./league-tools-web-3.0.0-dev.0.tgz`，从 `league-tools-web` 或 `league-tools-web/media` 等子路径导入。二进制文件可通过 `league-tools-web/wpk.wasm` 等路径交给打包器，静态页面可直接部署所需的 `dist` 文件。库没有运行时 npm 依赖。
 
 | 入口 | 适用输入 | 工厂 | Wasm 字节 | gzip | Brotli |
 | --- | --- | --- | ---: | ---: | ---: |
-| `wem` | 裸 WEM 或应用已有的媒体目录 | `createWem` | 16,394 | 7,592 | 6,371 |
-| `bin` | BIN、事件名称哈希 | `createBin` | 31,163 | 14,582 | 12,453 |
-| `wpk` | WPK 目录及选定媒体 | `createWpk` | 35,155 | 16,042 | 13,745 |
-| `bnk` | 媒体 BNK 的 DIDX、DATA 与旧版恢复 | `createBnk` | 53,822 | 25,778 | 22,716 |
-| `graph` | 已知事件 ID 和事件 BNK | `createGraph` | 61,216 | 29,131 | 25,390 |
-| `events` | BIN、名称哈希和一组事件图 | `createEvents` | 75,481 | 36,001 | 31,009 |
-| `media` | WPK、媒体 BNK、WEM | `createMedia` | 68,876 | 31,859 | 27,660 |
-| `wad` | WAD 目录、条目和子块窗口 | `createWad` | 68,526 | 32,289 | 28,017 |
-| `audio` | 事件及媒体 | `createEvents` + `createMedia` | 116,450 | 54,060 | 46,367 |
-| `all` | 事件、媒体及 WAD | 上述两个工厂 + `createWad` | 158,824 | 72,336 | 61,626 |
-| `wad+wpk` | 自选，已知 WAD 中的 WPK 路径和 ID | `createWad` + `createWpk` | 83,534 | 38,013 | 32,581 |
-| `events+wpk+wad` | 自选，从 WAD 内的 BIN 与事件库查询 WPK | `createEvents` + `createWpk` + `createWad` | 134,935 | 62,093 | 53,099 |
+| `wem` | 裸 WEM 或应用已有的媒体目录 | `createWem` | 4,137 | 2,341 | 2,147 |
+| `bin` | BIN、事件名称哈希 | `createBin` | 22,086 | 10,766 | 9,435 |
+| `wpk` | WPK 目录及选定媒体 | `createWpk` | 28,962 | 13,596 | 11,806 |
+| `bnk` | 媒体 BNK 的 DIDX、DATA 与旧版恢复 | `createBnk` | 47,891 | 23,484 | 20,738 |
+| `graph` | 已知事件 ID 和事件 BNK | `createGraph` | 55,310 | 26,697 | 23,457 |
+| `events` | BIN、名称哈希和一组事件图 | `createEvents` | 69,569 | 33,503 | 29,092 |
+| `media` | WPK、媒体 BNK、WEM | `createMedia` | 62,887 | 29,442 | 25,790 |
+| `wad` | WAD 目录、快照、条目和子块窗口 | `createWad` | 62,235 | 29,719 | 25,964 |
+| `diff` | WAD 读取和目录比较 | `createWad` + `createDiff` | 68,110 | 32,338 | 28,163 |
+| `audio` | 事件及媒体 | `createEvents` + `createMedia` | 110,426 | 51,540 | 44,641 |
+| `all` | 事件、媒体、WAD 及目录比较 | `createEvents` + `createMedia` + `createWad` + `createDiff` | 158,540 | 73,148 | 62,292 |
+| `wad+wpk` | 自选，已知 WAD 中的 WPK 路径和 ID | `createWad` + `createWpk` | 77,395 | 36,515 | 31,180 |
+| `events+wpk+wad` | 自选，从 WAD 内的 BIN 与事件库查询 WPK | `createEvents` + `createWpk` + `createWad` | 129,074 | 60,442 | 51,577 |
+
+单线程 Wasm 使用 talc 分配内存，以 `spin::Mutex` 保护实例内的同步输入和输出缓冲区。独立的 `bin`、`wem` 及两者的组合按 `no_std` 构建。共享内存目标保留标准分配器和线程局部缓冲区。读取同一批 151 份媒体目录、14,520 条媒体后，`all` 的线性内存为 246 页（每页 64 KiB），与上轮相同。
 
 表中为本次构建结果。压缩大小只计 Wasm。工具链变化会影响字节数，`build.mjs` 也记录 Rust 原始输出与含 JavaScript 的单文件大小。
 
@@ -97,18 +100,21 @@ async function readOriginal(
 
 `name` 使用 WAD 逻辑路径，例如 `DATA/FINAL/Champions/Aatrox.wad.client`。也可传 `subchunktoc` 指定已解压的块表。类型 0 直接换算区间，类型 4 按块读取并校验命中的块。类型 1、3 整条解压。`decompress(codec, bytes, expectedSize)` 由应用提供，返回等长的 `Uint8Array` 或 Promise。无压缩数据无需解压器。宿主可以给单次分配、传输和缓存设置上限。
 
-`findEntries` 和 `findMedia` 保留所有匹配。重复哈希或媒体 ID 会让唯一查询报错，请选择当前目录中的具体记录。`readWem(record, 12)` 最多读取前 12 字节。Wwise 125 错位库会扫描 DATA，读取前检查 `recoveryIssues`。`matchWem(id, fragment, sources)` 接受命名目录的 `Map`，保留同号候选，只有 `exact` 计入 `matches`。`hash_only` 也不算完全匹配。
+`findEntries` 和 `findMedia` 保留所有匹配。重复哈希或媒体 ID 会让唯一查询报错，请选择当前目录中的具体记录。WAD 核心报告的格式和校验错误用 `WadFormatError` 区分。区间读取和解压回调抛出的异常保留原对象。`readWem(record, 12)` 最多读取前 12 字节。Wwise 125 错位库会扫描 DATA，读取前检查 `recoveryIssues`。`matchWem(id, fragment, sources)` 接受命名目录的 `Map`，保留同号候选，只有 `exact` 计入 `matches`。`hash_only` 也不算完全匹配。
 
 远端适配器负责固定清单、把逻辑区间映射到传输块、核对响应与原件摘要、复用块缓存。不要将短读补零。若 HTTP Range 被忽略，须在读取整包前拒绝响应。浏览器可能无法读取跨域的 `Content-Range`，需要独立的区间校验依据，或由能够验证该响应头的宿主处理。应用可以在 `readAt` 内用 `AbortSignal` 取消，拒绝的 Promise 会释放对应的挂起请求。
 
-已打开 `riotmanifest` Web 开发版清单时，用下面的适配接入上面的 `readOriginal`。该清单读取器的长度使用 `bigint`，每次请求只需转换长度。文件句柄与清单由应用持有。
+已打开 `riotmanifest` Web 开发版清单时，用下面的适配接入上面的 `readOriginal`。读取长度转换为 `bigint`。固定清单 ID 在关闭后仍能取得，因此在 `version` 取值时用空区间计划检查文件和清单是否仍有效。这会进入一次规划接口，无需读取 Bundle。换版或取消时关闭旧文件并丢弃过期结果。
 
 ```js
 const file = manifest.openFile(name);
 try {
   const source = {
     size: file.size,
-    version: manifest.id,
+    get version() {
+      file.plan([]);
+      return manifest.id;
+    },
     readAt: (offset, length) => file.readAt(offset, BigInt(length)),
   };
   const original = await readOriginal(bytes, source, name, path, mediaId, decompress);
@@ -116,6 +122,34 @@ try {
   file.close();
 }
 ```
+
+## 目录快照与比较
+
+`wad.wasm` 支持导出快照。还需要比较时，加载 `diff.wasm` 或 `all.wasm`。以下示例复用同一实例，`oldSource` 和 `newSource` 可为本地文件或上面的区间源。
+
+```js
+import { createDiff, createWad, instantiate } from './dist/index.js';
+
+const instance = await instantiate(bytes);
+const wad = await createWad(instance);
+const diff = await createDiff(instance);
+async function snapshot(source) {
+  const directory = await wad.open(source);
+  try {
+    return directory.snapshot();
+  } finally {
+    directory.close();
+  }
+}
+const old = await snapshot(oldSource);
+const next = await snapshot(newSource);
+const report = diff(old, next, ['data/characters/yasuo/skins/skin0.bin']);
+console.log(report.entries, report.missingPaths);
+```
+
+快照的 `files` 是按原序展开的只读记录，`wadSignature(record)` 可从模块导入。快照不持有源或活动句柄，关闭后仍可比较。请将同一 JS 模块实例生成的原始快照传给 `diff`，复制或跨 Worker 传递后的对象没有关联的目录字节。单文件版 `diff.inline.js` 的 `LeagueTools.open()` 提供 `{ wad, diff }`。
+
+路径列表省略或为空时比较全部哈希。两侧均无记录的指定路径列入 `missingPaths`。每组 `oldSections` 和 `newSections` 保留重复记录和原序，判定时忽略顺序和存储位置。状态为 `added`、`removed`、`changed` 或 `unchanged`。签名一致仅说明[所比较的目录字段](../docs/formats_wad.md#比较只读目录)一致。
 
 ## 单文件离线使用
 

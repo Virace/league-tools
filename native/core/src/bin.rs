@@ -1,6 +1,7 @@
 //! 从 PROP 的各条记录提取音频声明。所有字符串借用调用者的输入，保留原文、顺序与重复项。
 
 use crate::hash::fnv_32;
+use alloc::{format, string::String, vec::Vec};
 
 const SKIN: u32 = 0x8f7b194f;
 const THEME: u32 = 0x53ad3c01;
@@ -184,7 +185,7 @@ impl<'a> Cursor<'a> {
     fn string(&mut self) -> Read<&'a str> {
         let size = usize::from(self.u16()?);
         let start = self.pos;
-        std::str::from_utf8(self.take(size)?)
+        core::str::from_utf8(self.take(size)?)
             .map_err(|err| Diagnostic::at(start + err.valid_up_to(), "无效 UTF-8"))
     }
 

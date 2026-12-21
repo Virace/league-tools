@@ -28,6 +28,7 @@ BNK、WPK 的 `read_wem(record, limit=12)` 可按需读取文件头。同号媒�
 WAD 和 WPK 接管输入流并在退出时关闭。WPK 只关闭自己的条目流，外层 WAD 要保持打开。
 类型 0 按范围读取，类型 4 按块校验、解压，每个窗口缓存最近两块。类型 1、3 打开时整条解压。
 关闭或原位重建 WAD 后，旧条目和窗口失效。重建后请从新目录重新选取。
+需在关闭后比较两份包时，分别用 `wad.snapshot()` 导出[只读目录](docs/formats_wad.md#比较只读目录)，再调用 `old.diff(new)`。比较保留重复记录，无需读取文件正文。
 `wad.read_entry(entry)` 返回整个条目的逻辑字节并检查类型 4 的所有块。不同条目流可并发读取，同一 WPK 请串行使用。
 
 BIN、WPK 默认严格解析。显式使用 `strict=False` 时先检查 `complete` 和 `diagnostics`，
@@ -75,7 +76,9 @@ with BNK("path/to/audio.bnk") as bank:
         wem = bank.read_wem(bank.files[0])
 
 # 创建新包，或用已有目录另存为 v3.4
-WADBuilder().add("plugins/demo/config.json", b'{"enabled": true}').save("demo.wad.client")
+WADBuilder().add("plugins/demo/config.json", b'{"enabled": true}').save(
+    "demo.wad.client"
+)
 with WAD("demo.wad.client") as wad:
     wad.rebuild(
         {"plugins/demo/config.json": b'{"enabled": false}'},

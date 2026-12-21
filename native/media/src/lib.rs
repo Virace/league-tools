@@ -1,4 +1,5 @@
 //! 只处理已限定来源的 Sound 字段与 WEM 字节。调用方负责目录、读取和来源选择。
+#![no_std]
 
 /// 仅采用已核对的 Wwise 145 Sound 枚举，不适用于 MusicTrack。
 pub fn is_prefetch_sound(version: u32, stream: u8, source: u32) -> bool {
@@ -85,7 +86,7 @@ pub fn compare_wem(fragment: &[u8], candidate: &[u8], size: u64) -> Comparison {
 }
 
 /// 只有能定位到 fmt、完整的 hash 块和可见的 data 正文才细分差异。
-fn hash_payload(data: &[u8], declared: u64) -> Option<std::ops::Range<usize>> {
+fn hash_payload(data: &[u8], declared: u64) -> Option<core::ops::Range<usize>> {
     let mut pos = 12;
     let mut format = false;
     let mut hash = None;

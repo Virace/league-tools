@@ -14,6 +14,7 @@ from functools import cached_property
 from league_tools import _native
 from league_tools.core.integrity import Integrity
 from league_tools.core.section import MediaArchive, WemFile
+from league_tools.formats.wad.parser import _LocalWadWindow
 
 
 class WPKError(Exception):
@@ -38,9 +39,12 @@ class WPK(Integrity, MediaArchive):
     def _read(self) -> None:
         """保存完整的原生目录，只在查询时构造所选的 Python 记录。"""
         self._records: dict[int, WemFile] | tuple[WemFile, ...] = {}
-        self._directory, self.version, self.file_count, issues = _native.wpk_directory(
-            self._data, self.strict
-        )
+        stream = self._data.buffer
+        if isinstance(stream, _LocalWadWindow):
+            result = stream._parse_native(_native.wpk_from_window, self.strict)
+        else:
+            result = _native.wpk_directory(self._data, self.strict)
+        self._directory, self.version, self.file_count, issues = result
         for offset, reason, header in issues:
             self._report(offset, reason, WPKHeaderError if header else WPKFormatError)
 

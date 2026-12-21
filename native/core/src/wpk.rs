@@ -38,15 +38,16 @@ pub struct Directory {
     pub offsets: Vec<u32>,
     pub files: Vec<Record>,
     pub diagnostics: Vec<Diagnostic>,
+    names: String,
     sorted_ids: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Record {
     pub id: u32,
     pub offset: u32,
     pub length: u32,
-    pub filename: String,
+    filename: std::ops::Range<usize>,
 }
 
 /// 即使只读前缀也要校验整条媒体。宿主已持有字节流时可直接读取返回的长度。
@@ -84,6 +85,13 @@ pub async fn parse(source: &impl Source, strict: bool) -> Result<Directory, Diag
 }
 
 impl Directory {
+    /// 文件名按解码顺序紧密保存，记录顺序仍由偏移表决定。
+    pub fn filename(&self, record: &Record) -> &str {
+        self.names
+            .get(record.filename.clone())
+            .expect("目录名称范围无效")
+    }
+
     /// 返回同一媒体的全部位置。常见目录的 ID 已排序，可缩小到连续区间再查。
     pub fn media_indices(&self, id: u32) -> impl Iterator<Item = usize> + '_ {
         let range = if self.sorted_ids {
@@ -169,7 +177,12 @@ impl Directory {
         records
             .try_reserve_exact(count)
             .map_err(|_| Diagnostic::format(8, "WPK 目录容量过大"))?;
-        records.resize_with(count, || None);
+        records.resize_with(count, Record::default);
+        // 常见文件名是 ASCII 数字加后缀，预留目录中全部名称和末项的空间。
+        if !prefix.is_empty() {
+            self.names
+                .reserve(prefix.len().saturating_sub(count * FIELDS as usize) / 2 + 16);
+        }
         for i in 0..count {
             let index = order.get(i).copied().unwrap_or(count - 1 - i);
             let pos = u64::from(self.offsets[index]);
@@ -184,15 +197,19 @@ impl Directory {
                 continue;
             }
             let cached = prefix.get((pos - base) as usize..).unwrap_or_default();
-            match descriptor(source, pos, limit, cached).await {
+            let start = self.names.len();
+            match descriptor(source, pos, limit, cached, &mut self.names).await {
                 Ok((record, stop)) => {
                     end = end.max(stop);
-                    records[index] = Some(record);
+                    records[index] = record;
                 }
-                Err(reason) => self.report(
-                    Diagnostic::format(pos, format!("记录 #{index} {reason}")),
-                    strict,
-                )?,
+                Err(reason) => {
+                    self.names.truncate(start);
+                    self.report(
+                        Diagnostic::format(pos, format!("记录 #{index} {reason}")),
+                        strict,
+                    )?;
+                }
             }
             limit = pos;
         }
@@ -215,25 +232,32 @@ impl Directory {
                 self.report(Diagnostic::format(base, "偏移表长度与首项位置不符"), strict)?;
             }
         }
-        self.files
-            .try_reserve_exact(count)
-            .map_err(|_| Diagnostic::format(8, "WPK 目录容量过大"))?;
-        for (index, record) in records.into_iter().enumerate() {
-            let Some(record) = record else { continue };
+        for (index, record) in records.iter_mut().enumerate() {
+            // 合法名称至少一个 UTF-16 单元，空范围标识诊断模式下跳过的记录。
+            if record.filename.is_empty() {
+                continue;
+            }
             if u64::from(record.offset) < end
                 || read_length(size, record.offset, record.length, None).is_err()
             {
                 self.report(
                     Diagnostic::format(
                         u64::from(self.offsets[index]),
-                        format!("记录 #{index} {} 媒体越界或与目录重叠", record.filename),
+                        format!(
+                            "记录 #{index} {} 媒体越界或与目录重叠",
+                            self.filename(record)
+                        ),
                     ),
                     strict,
                 )?;
-            } else {
-                self.files.push(record);
+                record.filename = 0..0;
             }
         }
+        // 原序压紧有效记录，避免再为完整目录分配第二份空间。
+        if !self.diagnostics.is_empty() {
+            records.retain(|row| !row.filename.is_empty());
+        }
+        self.files = records;
         self.sorted_ids = self.files.is_sorted_by_key(|r| r.id);
         Ok(())
     }
@@ -244,6 +268,7 @@ async fn descriptor(
     pos: u64,
     limit: u64,
     cached: &[u8],
+    names: &mut String,
 ) -> Result<(Record, u64), String> {
     let fields;
     let body = if let Some(bytes) = cached.get(..FIELDS as usize) {
@@ -270,7 +295,7 @@ async fn descriptor(
         name = source.read(pos + FIELDS, bytes as usize).await?;
         &name
     };
-    let mut filename = String::with_capacity(raw.len() / 2);
+    let start = names.len();
     let chars = raw
         .as_chunks::<2>()
         .0
@@ -278,8 +303,9 @@ async fn descriptor(
         .copied()
         .map(u16::from_le_bytes);
     for c in char::decode_utf16(chars) {
-        filename.push(c.map_err(|_| "无效的 UTF-16LE 文件名")?);
+        names.push(c.map_err(|_| "无效的 UTF-16LE 文件名")?);
     }
+    let filename = names.get(start..).expect("目录名称范围无效");
     let id = match filename.strip_suffix(".wem") {
         Some(stem) => stem
             .trim_ascii()
@@ -292,7 +318,7 @@ async fn descriptor(
             id,
             offset: u32::from_le_bytes(*offset),
             length: u32::from_le_bytes(*length),
-            filename,
+            filename: start..names.len(),
         },
         end,
     ))

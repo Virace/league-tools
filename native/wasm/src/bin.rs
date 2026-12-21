@@ -1,11 +1,12 @@
 //! 裸 BIN 声明和 Wwise 事件名哈希。
 use crate::abi::*;
+use alloc::borrow::ToOwned;
 use league_tools_core::{bin, hash};
 
 #[no_mangle]
 pub extern "C" fn event_hash() -> i32 {
     let name = bytes();
-    let value = std::str::from_utf8(&name)
+    let value = core::str::from_utf8(&name)
         .map_err(|_| "事件名称必须是 UTF-8")
         .and_then(hash::fnv_32);
     finish(

@@ -37,7 +37,7 @@ pub extern "C" fn open_wpk(size: u64, strict: bool) -> i32 {
             out.num(file.id);
             out.num(file.offset);
             out.num(file.length);
-            out.text(&file.filename);
+            out.text(dir.filename(file));
         }
         out.num(insert(&DIRS, Rc::new(Directory::Wpk(dir))));
         Ok(out.0)

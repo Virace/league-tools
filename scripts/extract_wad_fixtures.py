@@ -16,16 +16,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import random
 import shutil
 import tempfile
-from datetime import datetime
+from collections.abc import Iterable
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -305,7 +304,7 @@ def _extract_first(
     rel_paths: Iterable[str],
     out_dir: Path,
     label: str,
-) -> Optional[Path]:
+) -> Path | None:
     for rel_path in rel_paths:
         result = wad.extract([rel_path], out_dir=out_dir, raw=False)[0]
         if result is not None:
@@ -382,7 +381,13 @@ def _resolve_multi_champion_candidates(
             source_candidates = _fetch_champion_aliases(args.champion_summary_url)
             if not source_candidates:
                 raise ValueError("champion-summary 返回为空")
-        except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
+        except (
+            HTTPError,
+            URLError,
+            TimeoutError,
+            json.JSONDecodeError,
+            ValueError,
+        ) as exc:
             logger.warning(
                 f"communitydragon 英雄列表获取失败，将回退 hardcoded：{type(exc).__name__}: {exc}"
             )
@@ -424,7 +429,9 @@ def _vo_path_candidates(
     ]
 
 
-def _sfx_path_candidates(champion: str, skin_dir: str, skin_tag: str, suffix: str) -> list[str]:
+def _sfx_path_candidates(
+    champion: str, skin_dir: str, skin_tag: str, suffix: str
+) -> list[str]:
     return [
         f"assets/sounds/wwise2016/sfx/characters/{champion}/skins/{skin_dir}/{champion}_{skin_tag}_{suffix}",
     ]
@@ -490,7 +497,9 @@ def _extract_for_champion(
 
     # 1) BIN（来自基础WAD）
     bin_rel = f"data/characters/{champion}/skins/skin{args.skin}.bin"
-    skin_bin = _extract_first(wad_base, [bin_rel], work_dir, f"{champion_orig} skin bin")
+    skin_bin = _extract_first(
+        wad_base, [bin_rel], work_dir, f"{champion_orig} skin bin"
+    )
     if skin_bin:
         dst = _copy_to(skin_bin, dirs["bin"] / _prefixed_name(champion, skin_bin.name))
         entry["files"]["bin"] = str(dst.relative_to(Path(args.output)))
@@ -500,9 +509,13 @@ def _extract_for_champion(
 
     if args.include_root_bin:
         root_rel = f"data/characters/{champion}/skins/root.bin"
-        root_bin = _extract_first(wad_base, [root_rel], work_dir, f"{champion_orig} root bin")
+        root_bin = _extract_first(
+            wad_base, [root_rel], work_dir, f"{champion_orig} root bin"
+        )
         if root_bin:
-            dst = _copy_to(root_bin, dirs["bin"] / _prefixed_name(champion, root_bin.name))
+            dst = _copy_to(
+                root_bin, dirs["bin"] / _prefixed_name(champion, root_bin.name)
+            )
             entry["files"]["root_bin"] = str(dst.relative_to(Path(args.output)))
             entry["_generated_abs"].append(str(dst))
         else:
@@ -530,13 +543,17 @@ def _extract_for_champion(
             break
 
     if sfx_audio:
-        dst = _copy_to(sfx_audio, dirs["bnk"] / _prefixed_name(champion, sfx_audio.name))
+        dst = _copy_to(
+            sfx_audio, dirs["bnk"] / _prefixed_name(champion, sfx_audio.name)
+        )
         entry["files"]["sfx_audio_bnk"] = str(dst.relative_to(Path(args.output)))
         entry["_generated_abs"].append(str(dst))
     else:
         entry["missing"].append("sfx_audio_bnk")
     if sfx_events:
-        dst = _copy_to(sfx_events, dirs["bnk"] / _prefixed_name(champion, sfx_events.name))
+        dst = _copy_to(
+            sfx_events, dirs["bnk"] / _prefixed_name(champion, sfx_events.name)
+        )
         entry["files"]["sfx_events_bnk"] = str(dst.relative_to(Path(args.output)))
         entry["_generated_abs"].append(str(dst))
     else:
@@ -550,21 +567,27 @@ def _extract_for_champion(
         if vo_audio_bnk is None:
             vo_audio_bnk = _extract_first(
                 wad_vo,
-                _vo_path_candidates(champion, locale, skin_dir, skin_tag, "vo_audio.bnk"),
+                _vo_path_candidates(
+                    champion, locale, skin_dir, skin_tag, "vo_audio.bnk"
+                ),
                 work_dir,
                 f"{champion_orig} vo audio bnk ({skin_dir})",
             )
         if vo_audio_wpk is None:
             vo_audio_wpk = _extract_first(
                 wad_vo,
-                _vo_path_candidates(champion, locale, skin_dir, skin_tag, "vo_audio.wpk"),
+                _vo_path_candidates(
+                    champion, locale, skin_dir, skin_tag, "vo_audio.wpk"
+                ),
                 work_dir,
                 f"{champion_orig} vo audio wpk ({skin_dir})",
             )
         if vo_events_bnk is None:
             vo_events_bnk = _extract_first(
                 wad_vo,
-                _vo_path_candidates(champion, locale, skin_dir, skin_tag, "vo_events.bnk"),
+                _vo_path_candidates(
+                    champion, locale, skin_dir, skin_tag, "vo_events.bnk"
+                ),
                 work_dir,
                 f"{champion_orig} vo events bnk ({skin_dir})",
             )
@@ -572,24 +595,29 @@ def _extract_for_champion(
             break
 
     if vo_audio_bnk:
-        dst = _copy_to(vo_audio_bnk, dirs["bnk"] / _prefixed_name(champion, vo_audio_bnk.name))
+        dst = _copy_to(
+            vo_audio_bnk, dirs["bnk"] / _prefixed_name(champion, vo_audio_bnk.name)
+        )
         entry["files"]["vo_audio_bnk"] = str(dst.relative_to(Path(args.output)))
         entry["_generated_abs"].append(str(dst))
     else:
         entry["missing"].append("vo_audio_bnk")
     if vo_events_bnk:
-        dst = _copy_to(vo_events_bnk, dirs["bnk"] / _prefixed_name(champion, vo_events_bnk.name))
+        dst = _copy_to(
+            vo_events_bnk, dirs["bnk"] / _prefixed_name(champion, vo_events_bnk.name)
+        )
         entry["files"]["vo_events_bnk"] = str(dst.relative_to(Path(args.output)))
         entry["_generated_abs"].append(str(dst))
     else:
         entry["missing"].append("vo_events_bnk")
     if vo_audio_wpk:
-        dst = _copy_to(vo_audio_wpk, dirs["wpk"] / _prefixed_name(champion, vo_audio_wpk.name))
+        dst = _copy_to(
+            vo_audio_wpk, dirs["wpk"] / _prefixed_name(champion, vo_audio_wpk.name)
+        )
         entry["files"]["vo_audio_wpk"] = str(dst.relative_to(Path(args.output)))
         entry["_generated_abs"].append(str(dst))
     else:
         entry["missing"].append("vo_audio_wpk")
-
 
     return entry
 
@@ -614,7 +642,9 @@ def main() -> int:
     else:
         candidate_champions = _resolve_multi_champion_candidates(champions_dir, args)
         if not candidate_champions:
-            logger.error(f"在 {champions_dir} 未发现可用于 locale={args.locale} 的英雄 WAD")
+            logger.error(
+                f"在 {champions_dir} 未发现可用于 locale={args.locale} 的英雄 WAD"
+            )
             return 1
 
     logger.info(
@@ -624,9 +654,8 @@ def main() -> int:
         f"locale={args.locale}, allow_incomplete={args.allow_incomplete}"
     )
 
-
     manifest = {
-        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "game_root": str(champions_dir),
         "locale": args.locale,
         "skin": args.skin,

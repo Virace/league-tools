@@ -3,9 +3,8 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
-
 
 VERSION_RE = re.compile(
     r'(?m)^version = "(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)"$'

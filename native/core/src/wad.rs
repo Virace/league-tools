@@ -1,11 +1,16 @@
 //! WAD 目录只保留原始行，查询和遍历均用文件中的序号标识条目。
 
+mod diff;
 mod window;
 
 use crate::source::Source;
-use std::sync::OnceLock;
+#[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+use std::cell::OnceCell as TocCell;
+#[cfg(any(not(target_arch = "wasm32"), target_feature = "atomics"))]
+use std::sync::OnceLock as TocCell;
 use xxhash_rust::xxh64::xxh64;
 
+pub use diff::{Change, Signature};
 pub use window::{Codec, StoredRange, Window};
 
 /// 路径使用小写 UTF-8 的 XXH64，区别于存储字节的 XXH3 校验和。
@@ -42,23 +47,29 @@ impl Header {
             return Err("错误的 WAD 文件头".into());
         }
         let (major, minor) = (prefix[2], prefix[3]);
-        let size = match major {
+        let mut header = Self::new(major, minor)?;
+        let size = header.header_size as usize;
+        let tail = source.read(4, size - 4).await?;
+        if major == 2 && tail[0] > 83 {
+            return Err("WAD 签名长度无效".into());
+        }
+        header.count = u32::from_le_bytes(field(&tail, size - 8));
+        header.header_size += u64::from(header.count) * header.stride() as u64;
+        Ok(header)
+    }
+
+    fn new(major: u8, minor: u8) -> Result<Self, String> {
+        let header_size = match major {
             1 => 12,
             2 => 104,
             3 => 272,
             _ => return Err(format!("不支持的 WAD 文件版本 {major}.{minor}")),
         };
-        let tail = source.read(4, size - 4).await?;
-        if major == 2 && tail[0] > 83 {
-            return Err("WAD 签名长度无效".into());
-        }
-        let count = u32::from_le_bytes(field(&tail, size - 8));
-        let stride = if major == 1 { 24 } else { 32 };
         Ok(Self {
             major,
             minor,
-            count,
-            header_size: size as u64 + u64::from(count) * stride,
+            count: 0,
+            header_size,
         })
     }
 
@@ -114,7 +125,7 @@ pub struct Directory {
     // 客户端一般已按哈希排序。仅乱序时维护一个间接索引，不能改变遍历顺序。
     order: Vec<usize>,
     // 压缩块表需要整条解压，同一份目录多次打开子窗口时只保留一张表。
-    toc: OnceLock<(usize, Vec<u8>)>,
+    toc: TocCell<(usize, Vec<u8>)>,
 }
 
 fn key(row: &[u8]) -> u64 {
@@ -132,17 +143,22 @@ impl Directory {
         let data = source
             .read(header.header_size - length, length as usize)
             .await?;
+        Ok(Self::from_rows(header, data))
+    }
+
+    fn from_rows(header: Header, data: Vec<u8>) -> Self {
+        let stride = header.stride();
         let mut order = Vec::new();
         if !data.chunks_exact(stride).map(key).is_sorted() {
             order.extend(0..header.count as usize);
             order.sort_unstable_by_key(|&i| (key(&data[i * stride..]), i));
         }
-        Ok(Self {
+        Self {
             header,
             data,
             order,
-            toc: OnceLock::new(),
-        })
+            toc: TocCell::new(),
+        }
     }
 
     pub(crate) fn ordinal(&self, index: usize) -> usize {

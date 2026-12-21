@@ -6,7 +6,6 @@ import pytest
 
 from league_tools import AudioEventMapper, NativeHIRC
 
-
 FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures" / "music_switch"
 MUS_MAP11ARCADE_EVENTS_BNK = FIXTURE_ROOT / "MUS_Map11Arcade_events.bnk"
 MUS_MAP11ARCADE_EVENTS = [

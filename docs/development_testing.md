@@ -2,15 +2,22 @@
 
 本文面向项目开发者，目标是让“改完代码后做完整验证”可重复、可追溯。
 
+与 RiotManifest 联合开发时，每次开始或恢复工作都要查看同级 `../PyManifest` 的 HEAD、近期相关提交和本地改动。内部共用 PyManifest 文档区的 `specs/joint-development.md`，从本仓根目录执行 `python "$HOME/.agents/scripts/resolve_project_document_root.py" --project ../PyManifest` 定位文档根。涉及[区间源与条目窗口](formats_wad.md#区间源与条目窗口)时，用双方当前开发版核对真实读取、缓存和关闭行为，并更新共用记录。独立构建与使用本库无需安装 RiotManifest。双库组合测试由调用方示例维护，使用两份 wheel 按同级 `../PyManifest/docs/TESTING.md` 中的「双库离线验证」运行。它覆盖跨清单目录比较、BIN 回填和输出保护，不进入本仓依赖或默认测试集。
+
 ## 0. 开发环境（Windows / WSL）
 
 3.0 由 Maturin 构建。安装 Rust 工具链、平台 C/C++ 编译器和 uv。使用本平台的原生工具和已有虚拟环境，Windows 与 WSL 各自使用独立的构建目录和 Python 环境。标准 CPython 3.10 起支持，开发默认 3.15。先检查现有环境的解释器与项目固定的版本是否一致。版本不一致时使用下文的隔离安装命令。
 
 ```powershell
 uv lock --check
+uv run --no-project --python 3.15 --with ruff ruff check .
+uv run --no-project --python 3.15 --with ruff ruff format --check .
 cargo fmt --manifest-path native/Cargo.toml --all --check
 cargo clippy --manifest-path native/Cargo.toml --locked --workspace --all-targets -- -D warnings
+cargo clippy --manifest-path native/Cargo.toml --locked -p league-tools-wasm --target wasm32-unknown-unknown --all-features -- -D warnings
 ```
+
+全仓 Ruff 检查包括 `.github/scripts`、`tools/wwiser` 和文档中的 Python 示例。最后一条 Clippy 命令用于 Web 改动，需要安装 `wasm32-unknown-unknown` 目标。
 
 ## 1. 适用范围
 

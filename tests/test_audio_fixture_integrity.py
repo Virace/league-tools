@@ -7,8 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from league_tools import AudioEventMapper, BIN, BNK, WPK, NativeHIRC
-
+from league_tools import BIN, BNK, WPK, AudioEventMapper, NativeHIRC
 
 REQUIRED_FILE_KEYS = (
     "bin",
@@ -39,7 +38,11 @@ def manifest_data(fixture_root: Path) -> dict:
 
 def _entry_paths(entry: dict, fixture_root: Path) -> dict[str, Path]:
     files = entry.get("files", {})
-    return {key: fixture_root / value for key, value in files.items() if isinstance(value, str)}
+    return {
+        key: fixture_root / value
+        for key, value in files.items()
+        if isinstance(value, str)
+    }
 
 
 @lru_cache(maxsize=128)
@@ -111,7 +114,9 @@ def _summarize_bin(bin_obj: BIN) -> dict:
             categories.append(unit.category)
             event_count = len(unit.events)
             total_event_count += event_count
-            category_event_counts[unit.category] = category_event_counts.get(unit.category, 0) + event_count
+            category_event_counts[unit.category] = (
+                category_event_counts.get(unit.category, 0) + event_count
+            )
 
     sfx_events = _collect_bin_events_by_keyword(bin_obj, "sfx")
     vo_events = _collect_bin_events_by_keyword(bin_obj, "vo")
@@ -199,7 +204,9 @@ def _build_event_mapping_report(
     event_to_file_ids: dict[str, list[int]] = {}
     for event_name in sorted(forward_mapping):
         hit_ids = sorted(
-            file_id for file_id in set(forward_mapping[event_name]) if file_id in source_ids
+            file_id
+            for file_id in set(forward_mapping[event_name])
+            if file_id in source_ids
         )
         if hit_ids:
             event_to_file_ids[event_name] = hit_ids
@@ -284,7 +291,9 @@ def _build_full_chain_report(manifest_data: dict, fixture_root: Path) -> dict:
             "champion_source": manifest_data.get("champion_source"),
             "champion_count": len(champions),
         },
-        "champions": [_build_champion_chain_report(entry, fixture_root) for entry in champions],
+        "champions": [
+            _build_champion_chain_report(entry, fixture_root) for entry in champions
+        ],
     }
 
 
@@ -297,7 +306,9 @@ def _write_full_chain_report(report: dict, report_path: Path) -> Path:
     return report_path
 
 
-def test_manifest_entries_have_required_audio_files(manifest_data: dict, fixture_root: Path) -> None:
+def test_manifest_entries_have_required_audio_files(
+    manifest_data: dict, fixture_root: Path
+) -> None:
     for entry in manifest_data["champions"]:
         champion = entry.get("champion", "<unknown>")
         files = entry.get("files", {})
@@ -308,28 +319,48 @@ def test_manifest_entries_have_required_audio_files(manifest_data: dict, fixture
         assert entry.get("missing", []) == [], f"{champion} 存在未提取项"
 
 
-def test_bin_paths_match_manifest_audio_files(manifest_data: dict, fixture_root: Path) -> None:
+def test_bin_paths_match_manifest_audio_files(
+    manifest_data: dict, fixture_root: Path
+) -> None:
     for entry in manifest_data["champions"]:
         champion = entry["champion"]
         paths = _entry_paths(entry, fixture_root)
         bin_obj = _parse_bin(str(paths["bin"]))
 
-        total_events = sum(len(unit.events) for group in bin_obj.data for unit in group.bank_units)
-        categories = [unit.category for group in bin_obj.data for unit in group.bank_units]
+        total_events = sum(
+            len(unit.events) for group in bin_obj.data for unit in group.bank_units
+        )
+        categories = [
+            unit.category for group in bin_obj.data for unit in group.bank_units
+        ]
 
         assert bin_obj.data, f"{champion} BIN 未解析到音频组"
         assert categories, f"{champion} BIN 未解析到类别"
         assert total_events > 0, f"{champion} BIN 未解析到事件"
-        assert any("sfx" in category.lower() for category in categories), f"{champion} BIN 缺少 SFX 类别"
-        assert any("vo" in category.lower() for category in categories), f"{champion} BIN 缺少 VO 类别"
+        assert any("sfx" in category.lower() for category in categories), (
+            f"{champion} BIN 缺少 SFX 类别"
+        )
+        assert any("vo" in category.lower() for category in categories), (
+            f"{champion} BIN 缺少 VO 类别"
+        )
 
         bin_bank_names = _collect_bin_bank_paths(bin_obj)
-        for key in ("sfx_audio_bnk", "sfx_events_bnk", "vo_audio_bnk", "vo_events_bnk", "vo_audio_wpk"):
+        for key in (
+            "sfx_audio_bnk",
+            "sfx_events_bnk",
+            "vo_audio_bnk",
+            "vo_events_bnk",
+            "vo_audio_wpk",
+        ):
             expected_name = paths[key].name.lower()
-            assert expected_name in bin_bank_names, f"{champion} BIN 中未引用 {expected_name}"
+            assert expected_name in bin_bank_names, (
+                f"{champion} BIN 中未引用 {expected_name}"
+            )
 
 
-def test_bnk_and_wpk_have_valid_wem_entries(manifest_data: dict, fixture_root: Path) -> None:
+def test_bnk_and_wpk_have_valid_wem_entries(
+    manifest_data: dict, fixture_root: Path
+) -> None:
     for entry in manifest_data["champions"]:
         champion = entry["champion"]
         paths = _entry_paths(entry, fixture_root)
@@ -340,10 +371,18 @@ def test_bnk_and_wpk_have_valid_wem_entries(manifest_data: dict, fixture_root: P
         vo_events_bnk = _parse_bnk(str(paths["vo_events_bnk"]))
         vo_audio_wpk = _parse_wpk(str(paths["vo_audio_wpk"]))
 
-        assert sfx_audio_bnk.is_version_supported(), f"{champion} sfx_audio_bnk 版本不受支持"
-        assert sfx_events_bnk.is_version_supported(), f"{champion} sfx_events_bnk 版本不受支持"
-        assert vo_audio_bnk.is_version_supported(), f"{champion} vo_audio_bnk 版本不受支持"
-        assert vo_events_bnk.is_version_supported(), f"{champion} vo_events_bnk 版本不受支持"
+        assert sfx_audio_bnk.is_version_supported(), (
+            f"{champion} sfx_audio_bnk 版本不受支持"
+        )
+        assert sfx_events_bnk.is_version_supported(), (
+            f"{champion} sfx_events_bnk 版本不受支持"
+        )
+        assert vo_audio_bnk.is_version_supported(), (
+            f"{champion} vo_audio_bnk 版本不受支持"
+        )
+        assert vo_events_bnk.is_version_supported(), (
+            f"{champion} vo_events_bnk 版本不受支持"
+        )
 
         sfx_wems = sfx_audio_bnk.extract_files()
         vo_audio_bnk_wems = vo_audio_bnk.extract_files()
@@ -355,21 +394,33 @@ def test_bnk_and_wpk_have_valid_wem_entries(manifest_data: dict, fixture_root: P
 
         assert sfx_ids, f"{champion} sfx_audio_bnk 未解析出任何 WEM ID"
         assert wpk_ids, f"{champion} vo_audio_wpk 未解析出任何 WEM ID"
-        assert vo_audio_wpk.file_count >= len(wpk_ids), f"{champion} WPK file_count 与解析ID数量异常"
-        assert any(wem.data for wem in sfx_wems if wem.id > 0), f"{champion} sfx_audio_bnk 未加载到实际音频字节"
-        assert any(wem.data for wem in wpk_wems if wem.id > 0), f"{champion} vo_audio_wpk 未加载到实际音频字节"
+        assert vo_audio_wpk.file_count >= len(wpk_ids), (
+            f"{champion} WPK file_count 与解析ID数量异常"
+        )
+        assert any(wem.data for wem in sfx_wems if wem.id > 0), (
+            f"{champion} sfx_audio_bnk 未加载到实际音频字节"
+        )
+        assert any(wem.data for wem in wpk_wems if wem.id > 0), (
+            f"{champion} vo_audio_wpk 未加载到实际音频字节"
+        )
 
         if vo_audio_bnk_ids:
-            assert vo_audio_bnk_ids.issubset(wpk_ids), f"{champion} vo_audio_bnk 的WEM ID不在WPK中"
+            assert vo_audio_bnk_ids.issubset(wpk_ids), (
+                f"{champion} vo_audio_bnk 的WEM ID不在WPK中"
+            )
 
 
-def test_extracted_wem_payload_can_be_saved(manifest_data: dict, tmp_path: Path, fixture_root: Path) -> None:
+def test_extracted_wem_payload_can_be_saved(
+    manifest_data: dict, tmp_path: Path, fixture_root: Path
+) -> None:
     entry = manifest_data["champions"][0]
     champion = entry["champion"]
     paths = _entry_paths(entry, fixture_root)
 
     vo_audio_wpk = _parse_wpk(str(paths["vo_audio_wpk"]))
-    positive_wems = [wem for wem in vo_audio_wpk.extract_files() if wem.id > 0 and wem.data]
+    positive_wems = [
+        wem for wem in vo_audio_wpk.extract_files() if wem.id > 0 and wem.data
+    ]
     assert positive_wems, f"{champion} vo_audio_wpk 未提取到可保存的 WEM 数据"
 
     sample = positive_wems[0]
@@ -377,7 +428,9 @@ def test_extracted_wem_payload_can_be_saved(manifest_data: dict, tmp_path: Path,
     sample.save_file(out_path)
 
     assert out_path.exists(), f"{champion} WEM 文件未成功落盘: {out_path}"
-    assert out_path.stat().st_size == len(sample.data), f"{champion} WEM 落盘大小与内存数据不一致"
+    assert out_path.stat().st_size == len(sample.data), (
+        f"{champion} WEM 落盘大小与内存数据不一致"
+    )
 
 
 def test_vo_mapping_covers_wpk_ids(manifest_data: dict, fixture_root: Path) -> None:
@@ -392,15 +445,23 @@ def test_vo_mapping_covers_wpk_ids(manifest_data: dict, fixture_root: Path) -> N
         mapping = AudioEventMapper(vo_event_names, hirc).build_mapping()
 
         mapped_sound_ids = mapping.get_all_sound_ids()
-        wpk_ids = _extract_positive_wem_ids_from_wpk(_parse_wpk(str(paths["vo_audio_wpk"])))
+        wpk_ids = _extract_positive_wem_ids_from_wpk(
+            _parse_wpk(str(paths["vo_audio_wpk"]))
+        )
 
         assert mapped_sound_ids, f"{champion} VO 事件未映射到任何声音ID"
-        assert wpk_ids.issubset(mapped_sound_ids), f"{champion} WPK 中存在未被 VO 事件映射覆盖的声音ID"
+        assert wpk_ids.issubset(mapped_sound_ids), (
+            f"{champion} WPK 中存在未被 VO 事件映射覆盖的声音ID"
+        )
 
 
-def test_generate_full_chain_report(manifest_data: dict, tmp_path: Path, fixture_root: Path) -> None:
+def test_generate_full_chain_report(
+    manifest_data: dict, tmp_path: Path, fixture_root: Path
+) -> None:
     report = _build_full_chain_report(manifest_data, fixture_root)
     report_path = _write_full_chain_report(report, tmp_path / "full_chain_report.json")
 
     assert report_path.exists(), f"未生成完整链路报告: {report_path}"
-    assert len(report["champions"]) == len(manifest_data["champions"]), "报告英雄数量与清单不一致"
+    assert len(report["champions"]) == len(manifest_data["champions"]), (
+        "报告英雄数量与清单不一致"
+    )

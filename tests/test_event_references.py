@@ -4,22 +4,31 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+from league_tools.formats.bnk.section.HIRC import Action, Event, RanSeqCntr, Sound
 
 from league_tools import NativeHIRC
 from league_tools.formats.bnk.native_hirc import NativeBank
-from league_tools.formats.bnk.section.HIRC import Action, Event, RanSeqCntr, Sound
 
 
 def test_play_event_reaches_nested_sounds_and_detects_cycle() -> None:
     """国服 16.24 地图 12 的 MODE_Jade_SFX，截取抑制器摧毁事件的嵌套分支。"""
-    bank = NativeBank(filename="MODE_Jade_SFX_events.bnk", version=145, bank_id=3369528491, bank_type=0)
+    bank = NativeBank(
+        filename="MODE_Jade_SFX_events.bnk",
+        version=145,
+        bank_id=3369528491,
+        bank_type=0,
+    )
     bank.events[69383396] = Event(69383396, [878514554])
-    bank.event_actions[878514554] = Action(878514554, 0x2103, 1767093070, None, None, None, None)
+    bank.event_actions[878514554] = Action(
+        878514554, 0x2103, 1767093070, None, None, None, None
+    )
     bank.events[1767093070] = Event(1767093070, [831148790])
     bank.event_actions[831148790] = Action(
         831148790, 0x0403, 486426309, None, None, None, None, 3369528491, 0
     )
-    bank.random_containers[486426309] = RanSeqCntr(486426309, None, [324670492, 499958316, 1001169243])
+    bank.random_containers[486426309] = RanSeqCntr(
+        486426309, None, [324670492, 499958316, 1001169243]
+    )
     bank.sounds[324670492] = Sound(324670492, 914826759, 0)
     bank.sounds[499958316] = Sound(499958316, 192405483, 0)
     bank.sounds[1001169243] = Sound(1001169243, 878557013, 0)
@@ -43,9 +52,13 @@ def test_play_event_reaches_nested_sounds_and_detects_cycle() -> None:
 
 def test_mixed_event_only_plays_explicit_target() -> None:
     """国服 16.24 的 MISC_Emotes_SFX，事件 3430 同时停止和播放不同声音。"""
-    bank = NativeBank(filename="MISC_Emotes_SFX_events.bnk", bank_id=2216916101, bank_type=0)
+    bank = NativeBank(
+        filename="MISC_Emotes_SFX_events.bnk", bank_id=2216916101, bank_type=0
+    )
     bank.events[445976784] = Event(445976784, [1052616960, 144868539])
-    bank.event_actions[1052616960] = Action(1052616960, 0x0102, 333397755, None, None, None, None)
+    bank.event_actions[1052616960] = Action(
+        1052616960, 0x0102, 333397755, None, None, None, None
+    )
     bank.event_actions[144868539] = Action(
         144868539, 0x0403, 916364455, None, None, None, None, 2216916101, 0
     )
@@ -75,8 +88,12 @@ def test_mixed_event_only_plays_explicit_target() -> None:
         ("kaisa", 2317290283, "partial", 3, (), (), (362036219,)),
     ],
 )
-def test_real_event_references(request, name, event_id, status, media_count, structural, missing, empty):
-    directory = Path(request.config.rootpath) / request.config.getoption("--fixture-output")
+def test_real_event_references(
+    request, name, event_id, status, media_count, structural, missing, empty
+):
+    directory = Path(request.config.rootpath) / request.config.getoption(
+        "--fixture-output"
+    )
     path = directory / "bnk" / f"{name}_skin01_sfx_events.bnk"
     if not path.exists():
         pytest.skip(f"缺少真实样本 {path.name}")

@@ -4,8 +4,8 @@ import argparse
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 try:
     import tomllib
@@ -86,7 +86,11 @@ def _dependency_lines(
                 f" -> `{_display_requirement(new_spec)}`"
             )
 
-        if old_version != new_version and old_version is not None and new_version is not None:
+        if (
+            old_version != new_version
+            and old_version is not None
+            and new_version is not None
+        ):
             line = f"{line} (locked `{old_version}` -> `{new_version}`)"
         lines.append(line)
     return lines
@@ -98,8 +102,12 @@ def build_release_notes(
     new_pyproject: dict[str, object],
     new_lock: dict[str, object],
 ) -> str:
-    old_runtime = _dependency_map(old_pyproject.get("project", {}).get("dependencies", []))
-    new_runtime = _dependency_map(new_pyproject.get("project", {}).get("dependencies", []))
+    old_runtime = _dependency_map(
+        old_pyproject.get("project", {}).get("dependencies", [])
+    )
+    new_runtime = _dependency_map(
+        new_pyproject.get("project", {}).get("dependencies", [])
+    )
     group_lines = []
     direct_dependencies = set(old_runtime) | set(new_runtime)
     for label, before, after in (
@@ -119,7 +127,9 @@ def build_release_notes(
             right = _dependency_map(after.get(group, []))
             direct_dependencies.update(left)
             direct_dependencies.update(right)
-            changes = _dependency_lines(left, right, _lock_versions(old_lock), _lock_versions(new_lock))
+            changes = _dependency_lines(
+                left, right, _lock_versions(old_lock), _lock_versions(new_lock)
+            )
             if changes:
                 title = f"### {label} dependencies"
                 if group != "dev":
@@ -128,8 +138,12 @@ def build_release_notes(
     old_versions = _lock_versions(old_lock)
     new_versions = _lock_versions(new_lock)
 
-    runtime_lines = _dependency_lines(old_runtime, new_runtime, old_versions, new_versions)
-    project_name = _normalize_name(str(new_pyproject.get("project", {}).get("name", "")))
+    runtime_lines = _dependency_lines(
+        old_runtime, new_runtime, old_versions, new_versions
+    )
+    project_name = _normalize_name(
+        str(new_pyproject.get("project", {}).get("name", ""))
+    )
 
     lock_only_lines: list[str] = []
     for name in sorted(set(old_versions) | set(new_versions)):
@@ -137,7 +151,11 @@ def build_release_notes(
             continue
         old_version = old_versions.get(name)
         new_version = new_versions.get(name)
-        if old_version != new_version and old_version is not None and new_version is not None:
+        if (
+            old_version != new_version
+            and old_version is not None
+            and new_version is not None
+        ):
             lock_only_lines.append(f"- `{name}`: `{old_version}` -> `{new_version}`")
 
     sections: list[str] = ["## 依赖更新", ""]

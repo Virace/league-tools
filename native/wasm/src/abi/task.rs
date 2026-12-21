@@ -1,5 +1,5 @@
 //! 只有访问文件和区间源的入口需要挂起请求，纯 WEM 判定不链接这些导出。
-use super::{bytes, finish, Result, OUTPUT};
+use super::{bytes, finish, set_output, Result};
 use league_tools_core::source::Source;
 use std::cell::RefCell;
 use std::future::{poll_fn, Future};
@@ -73,7 +73,7 @@ pub async fn request(data: Vec<u8>) -> Vec<u8> {
     let mut request = Some(data);
     poll_fn(move |_| {
         if let Some(data) = request.take() {
-            OUTPUT.set(data);
+            set_output(data);
             Poll::Pending
         } else {
             Poll::Ready(bytes())

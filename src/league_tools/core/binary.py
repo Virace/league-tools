@@ -1,28 +1,65 @@
-# -*- coding: utf-8 -*-
 # @Author  : Virace
 # @Email   : Virace@aliyun.com
 # @Site    : x-item.com
 # @Software: Pycharm
 # @Create  : 2021/3/4 20:43
 # @Update  : 2025/5/4 6:42
-# @Detail  : 
-
-import io
-import re
-import os
-import struct
-from io import BytesIO
-from typing import Optional, Any, BinaryIO, Union, cast
+# @Detail  :
 
 import logging
+import os
+import re
+import struct
+from contextlib import ExitStack
+from io import BytesIO
+from typing import Any, BinaryIO, cast
 
-from league_tools.utils.type_hints import BinaryData, DataSource, StrPath
-
+from league_tools.utils.type_hints import BinaryData, DataSource, StrPath, T
 
 logger = logging.getLogger(__name__)
 
 
-class BinaryReader:
+class _BinaryStream:
+    """路径由本对象打开并管理，已有流是否随读取器关闭由调用方指定。"""
+
+    buffer: BinaryIO | None = None
+    _files: ExitStack | None = None
+    _close_source = True
+    _closed = False
+
+    def _open(self, path: StrPath, mode: str) -> BinaryIO:
+        self._files = ExitStack()
+        return self._files.enter_context(open(path, mode))
+
+    def close(self) -> None:
+        """释放持有的资源，重复调用不会再次关闭底层流。"""
+        if self.buffer is None or self._closed:
+            return
+        self._closed = True
+        try:
+            if not self._close_source:
+                return
+            if self._files is not None:
+                self._files.close()
+            else:
+                self.buffer.close()
+        except Exception:
+            logger.exception("关闭文件时出错")
+        finally:
+            self._files = None
+            self.buffer = None
+
+    def __enter__(self: T) -> T:
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        self.close()
+
+
+class BinaryReader(_BinaryStream):
     """
     二进制数据读取器，支持对流、文件的二进制操作
     """
@@ -30,10 +67,9 @@ class BinaryReader:
     def __init__(self, file: DataSource, *, close_source: bool = True):
         """
         初始化二进制读取器
-        
+
         :param file: 文件路径、字节数据或文件对象
         """
-        # 先初始化_closed属性，确保在任何异常情况下都能安全地调用close方法
         self._close_source = close_source
         self._closed = False
         self.buffer = None
@@ -42,7 +78,7 @@ class BinaryReader:
 
         try:
             if isinstance(file, (str, os.PathLike)):
-                self.buffer = io.open(file, 'rb')
+                self.buffer = self._open(file, "rb")
             elif isinstance(file, bytes):
                 self.buffer = BytesIO(file)
             else:
@@ -51,17 +87,16 @@ class BinaryReader:
             # 获取文件大小并重置指针
             self.end = self.buffer.seek(0, 2)
             self.buffer.seek(0)
-        except FileNotFoundError as e:
-            logger.error(f"文件未找到: {e}")
-            # 确保关闭任何已打开的资源
+        except Exception as exc:
+            if isinstance(exc, FileNotFoundError):
+                logger.error("文件未找到: %s", exc)
             self.close()
-            # 重新抛出异常
             raise
 
     def _unpack(self, fmt: str, one: bool = True) -> Any:
         """
         解包二进制数据
-        
+
         :param fmt: 结构体格式字符串
         :param one: 是否只返回第一个元素
         :return: 解包后的数据
@@ -75,52 +110,52 @@ class BinaryReader:
         data = struct.unpack(fmt, d1)
         return data[0] if one else data
 
-    def bytes(self, length: Optional[int] = None) -> bytes:
+    def bytes(self, length: int | None = None) -> bytes:
         """
         读取指定长度的字节
-        
+
         :param length: 要读取的字节数，None表示读取所有剩余字节
         :return: 读取的字节数据
         """
         return self.buffer.read(length)
 
-    def str(self, length: int, encoding: str = 'utf-8') -> str:
+    def str(self, length: int, encoding: str = "utf-8") -> str:
         """
         读取指定长度的字符串
-        
+
         :param length: 要读取的字节数
         :param encoding: 字符编码
         :return: 解码后的字符串
         """
-        data = self._unpack(f'{length}s')
+        data = self._unpack(f"{length}s")
         if data is None:
             return ""
         return data.decode(encoding)
 
-    def string(self, encoding: str = 'utf-8') -> str:
+    def string(self, encoding: str = "utf-8") -> str:
         """
         读取字符串
-        
+
         :param encoding: 字符编码
         :return: 解码后的字符串
         """
-        length = self.customize('<H')
+        length = self.customize("<H")
         return self.str(length)
 
     def customize(self, f: str, one: bool = True) -> Any:
         """
         自定义解包格式
-        
+
         :param f: 结构体格式字符串
         :param one: 是否只返回第一个元素
         :return: 解包后的数据
         """
         return self._unpack(f, one)
 
-    def binary(self, length: Optional[int] = None) -> 'BinaryReader':
+    def binary(self, length: int | None = None) -> "BinaryReader":
         """
         读取指定长度数据并创建新的BinaryReader
-        
+
         :param length: 要读取的字节数，None表示读取所有剩余字节
         :return: 新的BinaryReader实例
         """
@@ -129,7 +164,7 @@ class BinaryReader:
     def skip(self, length: int) -> int:
         """
         跳过指定字节数
-        
+
         :param length: 要跳过的字节数
         :return: 跳过后的位置
         """
@@ -143,6 +178,7 @@ class BinaryReader:
 
         start = self.buffer.tell()
         self.skip(length)
+
         def read_at(pos, count):
             saved = self.buffer.tell()
             try:
@@ -153,12 +189,13 @@ class BinaryReader:
                 return data
             finally:
                 self.buffer.seek(saved)
+
         return EntryWindow(length, read_at)
 
     def seek(self, offset: int, whence: int = 1) -> int:
         """
         移动文件指针位置
-        
+
         :param offset: 偏移量
         :param whence: 位置参考：0=文件开始，1=当前位置，2=文件末尾
         :return: 移动后的位置
@@ -168,7 +205,7 @@ class BinaryReader:
     def find(self, sub: BinaryData, start: bool = False) -> int:
         """
         查找二进制子序列首次出现的位置
-        
+
         :param sub: 要查找的二进制数据
         :param start: 是否从文件开始处查找
         :return: 找到的位置，未找到返回-1
@@ -179,7 +216,7 @@ class BinaryReader:
         elif isinstance(sub, bytearray):
             sub = bytes(sub)
         elif isinstance(sub, str):
-            sub = bytes(sub.encode('utf-8'))
+            sub = bytes(sub.encode("utf-8"))
 
         # 从文件开始处查找
         if start:
@@ -227,52 +264,20 @@ class BinaryReader:
             block = self.buffer.read(min(max(65536, len(pattern)), self.end - end))
             if not block:
                 raise EOFError(f"搜索时在偏移 {end} 提前结束")
-            content = content[start - base:] + block
+            content = content[start - base :] + block
             base = start
             self._search_block = base, content
 
     def is_end(self) -> bool:
         """
         检查是否到达文件末尾
-        
+
         :return: 如果到达文件末尾返回True，否则返回False
         """
         return self.buffer.tell() == self.end
 
-    def close(self) -> None:
-        """
-        关闭文件资源
-        """
-        if hasattr(self, 'buffer') and self.buffer is not None and not self._closed:
-            try:
-                if self._close_source:
-                    self.buffer.close()
-            except Exception as e:
-                logger.error(f"关闭文件时出错: {e}")
-            finally:
-                self.buffer = None
-                self._closed = True
 
-    def __enter__(self) -> 'BinaryReader':
-        """
-        支持上下文管理器
-        """
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
-        """
-        退出上下文管理器时关闭资源
-        """
-        self.close()
-
-    def __del__(self) -> None:
-        """
-        析构函数，确保资源被释放
-        """
-        self.close()
-
-
-class BinaryWriter:
+class BinaryWriter(_BinaryStream):
     """
     二进制数据写入器，与 BinaryReader 对称。
 
@@ -281,7 +286,7 @@ class BinaryWriter:
     close() 统一关闭底层 buffer，与 BinaryReader 行为一致。
     """
 
-    def __init__(self, target: Union[StrPath, BinaryIO, None] = None):
+    def __init__(self, target: StrPath | BinaryIO | None = None):
         """
         初始化二进制写入器
 
@@ -293,7 +298,7 @@ class BinaryWriter:
         if target is None:
             self.buffer = BytesIO()
         elif isinstance(target, (str, os.PathLike)):
-            self.buffer = io.open(target, 'wb+')
+            self.buffer = self._open(target, "wb+")
         else:
             self.buffer = cast(BinaryIO, target)
 
@@ -340,27 +345,5 @@ class BinaryWriter:
         :raises TypeError: 非内存(BytesIO)模式调用时
         """
         if not isinstance(self.buffer, BytesIO):
-            raise TypeError('仅内存写入模式支持 getvalue')
+            raise TypeError("仅内存写入模式支持 getvalue")
         return self.buffer.getvalue()
-
-    def close(self) -> None:
-        """
-        关闭底层资源
-        """
-        if hasattr(self, 'buffer') and self.buffer is not None and not self._closed:
-            try:
-                self.buffer.close()
-            except Exception as e:
-                logger.error(f"关闭文件时出错: {e}")
-            finally:
-                self.buffer = None
-                self._closed = True
-
-    def __enter__(self) -> 'BinaryWriter':
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
-        self.close()
-
-    def __del__(self) -> None:
-        self.close()

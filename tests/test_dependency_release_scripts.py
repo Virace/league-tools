@@ -4,7 +4,6 @@ import importlib.util
 from pathlib import Path
 from types import ModuleType
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -46,44 +45,38 @@ def test_sync_runtime_dependency_bounds_only_updates_project_dependencies(
     lock = tmp_path / "uv.lock"
 
     pyproject.write_text(
-        "\n".join(
-            [
-                "[project]",
-                'version = "1.2.3"',
-                "dependencies = [",
-                '    "urllib3>=2.6.3",',
-                '    "pytest>=9.0.2",',
-                "]",
-                "",
-                "[dependency-groups]",
-                "dev = [",
-                '    "pygments>=2.19.2",',
-                "]",
-                "",
-            ]
-        ),
+        """\
+[project]
+version = "1.2.3"
+dependencies = [
+    "urllib3>=2.6.3",
+    "pytest>=9.0.2",
+]
+
+[dependency-groups]
+dev = [
+    "pygments>=2.19.2",
+]
+""",
         encoding="utf-8",
     )
     lock.write_text(
-        "\n".join(
-            [
-                "version = 1",
-                "revision = 3",
-                "",
-                "[[package]]",
-                'name = "urllib3"',
-                'version = "2.7.0"',
-                "",
-                "[[package]]",
-                'name = "pytest"',
-                'version = "9.0.3"',
-                "",
-                "[[package]]",
-                'name = "pygments"',
-                'version = "2.20.0"',
-                "",
-            ]
-        ),
+        """\
+version = 1
+revision = 3
+
+[[package]]
+name = "urllib3"
+version = "2.7.0"
+
+[[package]]
+name = "pytest"
+version = "9.0.3"
+
+[[package]]
+name = "pygments"
+version = "2.20.0"
+""",
         encoding="utf-8",
     )
 
@@ -104,37 +97,31 @@ def test_sync_runtime_dependency_bounds_ignores_dev_dependency_with_same_locked_
     lock = tmp_path / "uv.lock"
 
     pyproject.write_text(
-        "\n".join(
-            [
-                "[project]",
-                'version = "1.2.3"',
-                'dependencies = ["urllib3>=2.6.3"]',
-                "",
-                "[dependency-groups]",
-                "dev = [",
-                '    "pytest>=9.0.2",',
-                "]",
-                "",
-            ]
-        ),
+        """\
+[project]
+version = "1.2.3"
+dependencies = ["urllib3>=2.6.3"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2",
+]
+""",
         encoding="utf-8",
     )
     lock.write_text(
-        "\n".join(
-            [
-                "version = 1",
-                "revision = 3",
-                "",
-                "[[package]]",
-                'name = "urllib3"',
-                'version = "2.7.0"',
-                "",
-                "[[package]]",
-                'name = "pytest"',
-                'version = "9.0.3"',
-                "",
-            ]
-        ),
+        """\
+version = 1
+revision = 3
+
+[[package]]
+name = "urllib3"
+version = "2.7.0"
+
+[[package]]
+name = "pytest"
+version = "9.0.3"
+""",
         encoding="utf-8",
     )
 

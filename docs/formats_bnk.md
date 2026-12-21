@@ -49,14 +49,14 @@ with BNK(wad.open_entry(entry)) as bank:
 ```python
 @dataclass
 class BKHD:
-    bank_version: int        # 资源库生成器版本 (如 145)
-    soundbank_id: int        # 音频资源库ID
-    language_id: int         # 语言ID
-    alignment: int           # 对齐值 (通常16)
-    device_allocated: bool   # 设备分配标志
-    project_id: int          # 项目ID
-    soundbank_type: int      # 音频资源库类型
-    bank_hash: bytes         # 16字节哈希值
+    bank_version: int  # 资源库生成器版本 (如 145)
+    soundbank_id: int  # 音频资源库ID
+    language_id: int  # 语言ID
+    alignment: int  # 对齐值 (通常16)
+    device_allocated: bool  # 设备分配标志
+    project_id: int  # 项目ID
+    soundbank_type: int  # 音频资源库类型
+    bank_hash: bytes  # 16字节哈希值
 ```
 
 ### DIDX (Data Index)
@@ -65,11 +65,11 @@ WEM文件的索引信息：
 ```python
 @dataclass
 class WemFile:
-    id: int                  # WEM文件ID
-    offset: int              # 在DATA区块中的偏移
-    length: int              # 文件长度
-    filename: str            # 文件名 (可选)
-    data: bytes              # 文件数据 (从DATA区块读取)
+    id: int  # WEM文件ID
+    offset: int  # 在DATA区块中的偏移
+    length: int  # 文件长度
+    filename: str  # 文件名 (可选)
+    data: bytes  # 文件数据 (从DATA区块读取)
 ```
 
 ### HIRC对象类型
@@ -77,44 +77,44 @@ class WemFile:
 
 ```python
 class HIRCType(IntEnum):
-    SOUND = 2                      # 声音对象
-    ACTION = 3                     # 动作对象
-    EVENT = 4                      # 事件对象
-    RANDOM_CONTAINER = 5           # 随机容器
-    SWITCH_CONTAINER = 6           # 切换容器
-    MUSIC_SEGMENT_CONTAINER = 10   # 音乐段容器
-    MUSIC_TRACK = 11               # 音乐轨道
-    MUSIC_SWITCH_CONTAINER = 12    # 音乐切换容器
-    MUSIC_RANDOM_CONTAINER = 13    # 音乐随机容器
+    SOUND = 2  # 声音对象
+    ACTION = 3  # 动作对象
+    EVENT = 4  # 事件对象
+    RANDOM_CONTAINER = 5  # 随机容器
+    SWITCH_CONTAINER = 6  # 切换容器
+    MUSIC_SEGMENT_CONTAINER = 10  # 音乐段容器
+    MUSIC_TRACK = 11  # 音乐轨道
+    MUSIC_SWITCH_CONTAINER = 12  # 音乐切换容器
+    MUSIC_RANDOM_CONTAINER = 13  # 音乐随机容器
 ```
 
 #### Sound对象
 ```python
 @dataclass
 class Sound:
-    object_id: int          # 对象ID
-    source_id: int          # 音频源ID (对应WEM文件ID)
-    stream_type: int        # 流类型
+    object_id: int  # 对象ID
+    source_id: int  # 音频源ID (对应WEM文件ID)
+    stream_type: int  # 流类型
 ```
 
 #### Event对象
 ```python
 @dataclass
 class Event:
-    object_id: int          # 事件ID
-    event_ids: List[int]    # 关联的动作ID列表
+    object_id: int  # 事件ID
+    event_ids: List[int]  # 关联的动作ID列表
 ```
 
 #### Action对象
 ```python
 @dataclass
 class Action:
-    object_id: int          # 动作ID
-    action_type: int        # 动作类型
-    id_ext: int            # 目标对象ID
+    object_id: int  # 动作ID
+    action_type: int  # 动作类型
+    id_ext: int  # 目标对象ID
     # 特殊类型的额外属性
-    switch_group_id: int    # 切换组ID (SetSwitch类型)
-    switch_state_id: int    # 切换状态ID (SetSwitch类型)
-    state_group_id: int     # 状态组ID (SetState类型)
-    target_state_id: int    # 目标状态ID (SetState类型)
+    switch_group_id: int  # 切换组ID (SetSwitch类型)
+    switch_state_id: int  # 切换状态ID (SetSwitch类型)
+    state_group_id: int  # 状态组ID (SetState类型)
+    target_state_id: int  # 目标状态ID (SetState类型)
 ```

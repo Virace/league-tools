@@ -127,7 +127,7 @@ interface Abi {
 }
 
 export class Runtime<T> {
-  constructor(readonly api: T & Abi) {}
+  constructor(readonly api: T & Abi, private readonly failure: new (message: string) => Error = Error) {}
 
   /** 一次调用中所有输入都会先复制到 Wasm，调用者持有的视图不会被内存增长影响。 */
   put(...parts: Uint8Array[]): void {
@@ -147,7 +147,8 @@ export class Runtime<T> {
     const length = this.api.length() >>> 0;
     const bytes = new Uint8Array(this.api.memory.buffer, ptr, length).slice();
     this.api.release_output();
-    if (status < 0) throw new Error(decoder.decode(bytes));
+    // 只转换 Wasm 的失败结果。宿主读取或解压时抛出的对象原样交给调用方。
+    if (status < 0) throw new this.failure(decoder.decode(bytes));
     return new Cursor(bytes);
   }
 
@@ -177,8 +178,10 @@ export async function instantiate(wasm: Wasm): Promise<WebAssembly.Instance> {
   return new WebAssembly.Instance(module);
 }
 
-export async function load<T>(wasm: Wasm, required: keyof T & string): Promise<Runtime<T>> {
+export async function load<T>(
+  wasm: Wasm, required: keyof T & string, failure?: new (message: string) => Error
+): Promise<Runtime<T>> {
   const { exports } = await instantiate(wasm);
   if (typeof exports[required] !== 'function') throw new TypeError(`Wasm 缺少入口 ${required}`);
-  return new Runtime(exports as unknown as T & Abi);
+  return new Runtime(exports as unknown as T & Abi, failure);
 }

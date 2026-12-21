@@ -1,20 +1,19 @@
-# -*- coding: utf-8 -*-
 # @Author  : Virace
 # @Email   : Virace@aliyun.com
 # @Site    : x-item.com
 # @Software: Pycharm
 # @Create  : 2025/4/26 3:12
 # @Update  : 2025/4/26 3:13
-# @Detail  : 
+# @Detail  :
 
 # 文件头标记
-HEADER_SIGNATURE = b'PROP'
+HEADER_SIGNATURE = b"PROP"
 
 # 主要结构类型哈希
 SKIN_AUDIO_PROPERTIES = 0x8F7B194F  # 皮肤音频属性
-MUSIC = 0x9f9c4fd4  # 音乐结构标记
-MUSIC_AUDIO_DATA_PROPERTIES = 0x6630947b  # 音乐音频数据属性
-THEME_MUSIC = 0x53ad3c01  # 主题音乐标记(皮肤文件特有)
+MUSIC = 0x9F9C4FD4  # 音乐结构标记
+MUSIC_AUDIO_DATA_PROPERTIES = 0x6630947B  # 音乐音频数据属性
+THEME_MUSIC = 0x53AD3C01  # 主题音乐标记(皮肤文件特有)
 
 # 银行单元相关标记
 BANK_UNITS_SIGNATURE = [0x92, 0x9F, 0xF2, 0xF8]  # 银行单元集合标记

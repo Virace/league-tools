@@ -17,8 +17,7 @@ def _run_python_inline(script: str) -> subprocess.CompletedProcess[str]:
 
 def test_package_is_quiet_by_default() -> None:
     result = _run_python_inline(
-        "from league_tools import BIN;"
-        "BIN(b'invalid', strict=False)"
+        "from league_tools import BIN;BIN(b'invalid', strict=False)"
     )
     assert result.stderr == ""
 

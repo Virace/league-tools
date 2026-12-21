@@ -197,8 +197,12 @@ def _build_native_test_bnk() -> bytes:
         _pack_hirc_object(4, _build_event_payload(event_move, [2002])),
         _pack_hirc_object(3, _build_action_payload(2001, 3001)),
         _pack_hirc_object(3, _build_action_payload(2002, 3002)),
-        _pack_hirc_object(5, _build_random_container_payload(version, 3001, [4001, 6001])),
-        _pack_hirc_object(6, _build_switch_container_payload(version, 3002, [4002, 6002])),
+        _pack_hirc_object(
+            5, _build_random_container_payload(version, 3001, [4001, 6001])
+        ),
+        _pack_hirc_object(
+            6, _build_switch_container_payload(version, 3002, [4002, 6002])
+        ),
         _pack_hirc_object(2, _build_sound_payload(4001, 90001)),
         _pack_hirc_object(2, _build_sound_payload(4002, 90002)),
         _pack_hirc_object(10, _build_music_segment_payload(version, 6001, [6003])),
@@ -227,7 +231,9 @@ def test_native_mapping_with_mixed_banks_and_unicode() -> None:
     assert AudioEventMapper.map_banks([event], banks).forward_mapping == expected
 
     banks["empty"] = _pack_section(b"BKHD", struct.pack("<IIII", 145, 2, 0, 0))
-    assert AudioEventMapper.map_banks([event, "播放"], banks).forward_mapping == expected
+    assert (
+        AudioEventMapper.map_banks([event, "播放"], banks).forward_mapping == expected
+    )
 
 
 def test_native_hirc_parses_minimal_graph(tmp_path: Path) -> None:
@@ -256,11 +262,17 @@ def test_audio_event_mapper_supports_native_hirc(tmp_path: Path, direct: bool) -
     bnk_path = _write_test_bnk(tmp_path)
     names = ["Play_vo_Test_Attack", "Play_vo_Test_Move", "Play_vo_Test_Unknown"]
     if direct:
-        mapping = AudioEventMapper.map_banks(names, {bnk_path.name: bnk_path.read_bytes()})
+        mapping = AudioEventMapper.map_banks(
+            names, {bnk_path.name: bnk_path.read_bytes()}
+        )
     else:
         hirc = NativeHIRC.from_bnk(bnk_path, use_cache=False)
         mapping = AudioEventMapper(names, hirc).build_mapping()
 
-    assert mapping.find_sounds_by_event_name("Play_vo_Test_Attack") == [90001, 91001, 91002]
+    assert mapping.find_sounds_by_event_name("Play_vo_Test_Attack") == [
+        90001,
+        91001,
+        91002,
+    ]
     assert mapping.find_sounds_by_event_name("Play_vo_Test_Move") == [90002, 92001]
     assert mapping.find_sounds_by_event_name("Play_vo_Test_Unknown") == []

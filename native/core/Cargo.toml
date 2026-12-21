@@ -8,10 +8,17 @@ edition = "2021"
 publish = false
 
 [features]
-writer = ["dep:tempfile", "dep:zstd"]
+default = ["archives"]
+archives = ["dep:xxhash-rust"]
+writer = ["archives", "dep:tempfile", "dep:zstd"]
+web-allocator = ["dep:talc", "dep:spin"]
 
 [dependencies]
 league-tools-media = { path = "../media" }
-xxhash-rust = { version = "0.8", features = ["xxh3", "xxh64"] }
+xxhash-rust = { version = "0.8", features = ["xxh3", "xxh64"], optional = true }
 tempfile = { version = "3.27", default-features = false, optional = true }
 zstd = { version = "0.13", default-features = false, optional = true }
+
+[target.'cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))'.dependencies]
+talc = { version = "5.2", features = ["disable-realloc-in-place"], optional = true }
+spin = { version = "0.10", default-features = false, features = ["spin_mutex"], optional = true }

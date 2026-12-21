@@ -44,17 +44,27 @@ def test_rebuild_without_replacements_is_lossless(tmp_path: Path) -> None:
     assert set(src_map) == set(out_map)
     for h, s in src_map.items():
         o = out_map[h]
-        assert (o.type, o.size, o.compressed_size, o.sha256) == (s.type, s.size, s.compressed_size, s.sha256)
+        assert (o.type, o.size, o.compressed_size, o.sha256) == (
+            s.type,
+            s.size,
+            s.compressed_size,
+            s.sha256,
+        )
     paths = [JSON_PATH, SHARED_A, SHARED_B, BNK_PATH]
     assert out_wad.extract(paths, raw=True) == src_wad.extract(paths, raw=True)
     # 共享关系保持：shared_a/shared_b 在新文件中仍指向同一 offset
-    assert out_map[WAD.get_hash_v34(SHARED_A)].offset == out_map[WAD.get_hash_v34(SHARED_B)].offset
+    assert (
+        out_map[WAD.get_hash_v34(SHARED_A)].offset
+        == out_map[WAD.get_hash_v34(SHARED_B)].offset
+    )
 
 
 def test_rebuild_replaces_target_and_keeps_others(tmp_path: Path) -> None:
     src = _make_source(tmp_path)
     new_json = b'{"new": 1, "padding": "x"}' * 3
-    out = WAD(str(src)).rebuild({JSON_PATH: new_json}, output=tmp_path / "out.wad.client")
+    out = WAD(str(src)).rebuild(
+        {JSON_PATH: new_json}, output=tmp_path / "out.wad.client"
+    )
 
     out_wad = WAD(str(out))
     assert out_wad.version == [3, 4]
@@ -78,12 +88,20 @@ def test_rebuild_accepts_hash_key_and_file_source(tmp_path: Path) -> None:
 
 def test_rebuild_replacing_shared_entry_keeps_sibling(tmp_path: Path) -> None:
     src = _make_source(tmp_path)
-    out = WAD(str(src)).rebuild({SHARED_A: b"brand-new"}, output=tmp_path / "out.wad.client")
+    out = WAD(str(src)).rebuild(
+        {SHARED_A: b"brand-new"}, output=tmp_path / "out.wad.client"
+    )
 
     out_wad = WAD(str(out))
-    assert out_wad.extract([SHARED_A, SHARED_B], raw=True) == [b"brand-new", SHARED_DATA]
+    assert out_wad.extract([SHARED_A, SHARED_B], raw=True) == [
+        b"brand-new",
+        SHARED_DATA,
+    ]
     out_map = _entry_map(out_wad)
-    assert out_map[WAD.get_hash_v34(SHARED_A)].offset != out_map[WAD.get_hash_v34(SHARED_B)].offset
+    assert (
+        out_map[WAD.get_hash_v34(SHARED_A)].offset
+        != out_map[WAD.get_hash_v34(SHARED_B)].offset
+    )
 
 
 def test_rebuild_replacement_follows_original_storage_type(tmp_path: Path) -> None:
@@ -106,7 +124,9 @@ def test_rebuild_replacement_follows_original_storage_type(tmp_path: Path) -> No
 def test_rebuild_strict_behaviour_for_missing_target(tmp_path: Path) -> None:
     src = _make_source(tmp_path)
     with pytest.raises(KeyError):
-        WAD(str(src)).rebuild({"not/exist.json": b"x"}, output=tmp_path / "o1.wad.client")
+        WAD(str(src)).rebuild(
+            {"not/exist.json": b"x"}, output=tmp_path / "o1.wad.client"
+        )
 
     out = WAD(str(src)).rebuild(
         {"not/exist.json": b"x", JSON_PATH: b'{"kept": 1}'},
@@ -158,7 +178,11 @@ def test_rebuild_keeps_entry_sharing_offset_with_empty_entry(tmp_path: Path) -> 
         bw.customize("<Q", 0)
         bw.customize("<L", 2)
         bw.bytes(pack_entry_v34(1, data_offset, 0, 0, 0, 0, 0, entry_checksum(b"")))
-        bw.bytes(pack_entry_v34(2, data_offset, len(blob), len(blob), 0, 0, 0, entry_checksum(blob)))
+        bw.bytes(
+            pack_entry_v34(
+                2, data_offset, len(blob), len(blob), 0, 0, 0, entry_checksum(blob)
+            )
+        )
         bw.bytes(blob)
 
     out = WAD(str(src)).rebuild({}, output=tmp_path / "out.wad")

@@ -38,7 +38,8 @@ source_id == <source_id>.wem
 from league_tools import AudioEventMapper
 
 mapping, refs = AudioEventMapper.map_banks_with_prefetch(
-    [], {"sfx": "sfx_events.bnk"}  # 也可以传 BIN 或事件名列表
+    [],
+    {"sfx": "sfx_events.bnk"},  # 也可以传 BIN 或事件名列表
 )
 media_ids = {ref.media_id for ref in refs["sfx"]}
 ```
@@ -304,8 +305,8 @@ Event → Action → MusicSwitchContainer → MusicRandomContainer → MusicSegm
 from league_tools import BIN, NativeHIRC, AudioEventMapper, MappingAnalyzer
 
 # 加载文件
-bin_file = BIN('skin0.bin')
-hirc = NativeHIRC.from_bnk('events.bnk')
+bin_file = BIN("skin0.bin")
+hirc = NativeHIRC.from_bnk("events.bnk")
 
 # 创建映射器并构建映射
 mapper = AudioEventMapper(bin_file, hirc)
@@ -322,11 +323,7 @@ print(f"事件 Play_vo_Aurora_Move1 包含音频: {sounds}")
 ### 方式2: 使用事件名称列表（更灵活）
 ```python
 # 只处理特定的事件
-vo_events = [
-    "Play_vo_Annie_Move1",
-    "Play_vo_Annie_Attack1",
-    "Play_vo_Annie_Death"
-]
+vo_events = ["Play_vo_Annie_Move1", "Play_vo_Annie_Attack1", "Play_vo_Annie_Death"]
 
 # 直接使用事件名称列表
 mapper = AudioEventMapper(vo_events, hirc)
@@ -338,13 +335,13 @@ print(f"成功处理了 {len(mapping.get_all_event_names())} 个事件")
 ```python
 # 处理VO事件
 vo_events = ["Play_vo_Annie_Move1", "Play_vo_Annie_Attack1"]
-hirc_vo = NativeHIRC.from_bnk('annie_base_vo_events.bnk')
+hirc_vo = NativeHIRC.from_bnk("annie_base_vo_events.bnk")
 mapper_vo = AudioEventMapper(vo_events, hirc_vo)
 mapping_vo = mapper_vo.build_mapping()
 
 # 处理SFX事件
 sfx_events = ["Play_sfx_Annie_Q", "Play_sfx_Annie_W"]
-hirc_sfx = NativeHIRC.from_bnk('annie_base_sfx_events.bnk')
+hirc_sfx = NativeHIRC.from_bnk("annie_base_sfx_events.bnk")
 mapper_sfx = AudioEventMapper(sfx_events, hirc_sfx)
 mapping_sfx = mapper_sfx.build_mapping()
 
@@ -358,7 +355,7 @@ combined_mapping = mapping_vo.merge_with(mapping_sfx)
 analyzer = MappingAnalyzer(combined_mapping)
 
 # 文件覆盖率分析
-actual_files = ['123456', '789012', '345678', '246810']
+actual_files = ["123456", "789012", "345678", "246810"]
 coverage = analyzer.analyze_file_coverage(actual_files)
 print(f"覆盖率: {coverage['coverage_rate']:.1f}%")
 print(f"未分类文件: {len(coverage['uncategorized_files'])} 个")
@@ -459,7 +456,7 @@ has_sound = mapping.has_sound_id(123456)
 has_event = mapping.has_event_name("Play_vo_Annie_Move1")
 
 # 获取所有ID
-all_sounds = mapping.get_all_sound_ids()     # Set[int]
+all_sounds = mapping.get_all_sound_ids()  # Set[int]
 all_events = mapping.get_all_event_names()  # Set[str]
 ```
 
@@ -498,18 +495,18 @@ combined = mapping1.merge_with(mapping2)
 
 ### 文件覆盖率分析
 ```python
-actual_files = ['123456', '789012', '345678', '246810']
+actual_files = ["123456", "789012", "345678", "246810"]
 coverage = analyzer.analyze_file_coverage(actual_files)
 
 # 返回结果:
 {
-    "total_files": 4,           # 总文件数
-    "categorized_count": 3,     # 已分类文件数
-    "uncategorized_count": 1,   # 未分类文件数
-    "coverage_rate": 75.0,      # 覆盖率百分比
-    "uncategorized_files": [246810],      # 未分类文件列表
-    "mapping_not_exist": [],              # 映射中存在但实际不存在的文件
-    "categorized_files": [123456, 789012, 345678]  # 已分类文件列表
+    "total_files": 4,  # 总文件数
+    "categorized_count": 3,  # 已分类文件数
+    "uncategorized_count": 1,  # 未分类文件数
+    "coverage_rate": 75.0,  # 覆盖率百分比
+    "uncategorized_files": [246810],  # 未分类文件列表
+    "mapping_not_exist": [],  # 映射中存在但实际不存在的文件
+    "categorized_files": [123456, 789012, 345678],  # 已分类文件列表
 }
 ```
 
@@ -519,12 +516,12 @@ complexity = analyzer.analyze_event_complexity()
 
 # 返回结果:
 {
-    "total_events": 150,        # 总事件数
-    "simple_events": 120,       # 简单事件数（包含1个音频文件）
-    "complex_events": 30,       # 复杂事件数（包含多个音频文件）
-    "avg_sounds_per_event": 2.0, # 平均每事件音频数
-    "max_sounds_per_event": 8,   # 最多音频数的事件
-    "min_sounds_per_event": 1    # 最少音频数的事件
+    "total_events": 150,  # 总事件数
+    "simple_events": 120,  # 简单事件数（包含1个音频文件）
+    "complex_events": 30,  # 复杂事件数（包含多个音频文件）
+    "avg_sounds_per_event": 2.0,  # 平均每事件音频数
+    "max_sounds_per_event": 8,  # 最多音频数的事件
+    "min_sounds_per_event": 1,  # 最少音频数的事件
 }
 ```
 
@@ -534,12 +531,12 @@ reuse = analyzer.analyze_sound_reuse()
 
 # 返回结果:
 {
-    "total_sounds": 230,        # 总音频数
-    "unique_sounds": 180,       # 独占音频数（只被1个事件使用）
-    "reused_sounds": 50,        # 重用音频数（被多个事件使用）
-    "avg_events_per_sound": 1.3, # 平均每音频被多少事件使用
-    "max_events_per_sound": 5,   # 最多被5个事件使用
-    "min_events_per_sound": 1    # 最少被1个事件使用
+    "total_sounds": 230,  # 总音频数
+    "unique_sounds": 180,  # 独占音频数（只被1个事件使用）
+    "reused_sounds": 50,  # 重用音频数（被多个事件使用）
+    "avg_events_per_sound": 1.3,  # 平均每音频被多少事件使用
+    "max_events_per_sound": 5,  # 最多被5个事件使用
+    "min_events_per_sound": 1,  # 最少被1个事件使用
 }
 ```
 

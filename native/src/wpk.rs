@@ -1,6 +1,7 @@
 //! WPK 目录、WEM 检查和按来源匹配。保留 Python 目录记录的身份和输入流的所有权。
 
-use crate::source::PySource;
+use crate::source::{ready, PySource};
+use crate::wad::{FileSource, WadFile, WadWindow};
 use league_tools_core::wpk;
 use league_tools_media as media;
 use pyo3::exceptions::PyValueError;
@@ -10,8 +11,12 @@ use pyo3::types::{PyDict, PyTuple};
 #[pyclass(frozen, name = "WpkDirectory", module = "league_tools._native")]
 struct PyDirectory(wpk::Directory);
 
-fn project<'py>(row: &wpk::Record, ctor: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    ctor.call1((row.id, row.offset, row.length, &row.filename))
+fn project<'py>(
+    dir: &wpk::Directory,
+    row: &wpk::Record,
+    ctor: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    ctor.call1((row.id, row.offset, row.length, dir.filename(row)))
 }
 
 #[pymethods]
@@ -27,7 +32,12 @@ impl PyDirectory {
         ctor: &Bound<'py, PyAny>,
     ) -> PyResult<Vec<Bound<'py, PyAny>>> {
         if selected.is_empty() {
-            return self.0.files.iter().map(|row| project(row, ctor)).collect();
+            return self
+                .0
+                .files
+                .iter()
+                .map(|row| project(&self.0, row, ctor))
+                .collect();
         }
         self.0
             .files
@@ -35,7 +45,7 @@ impl PyDirectory {
             .enumerate()
             .map(|(index, row)| match selected.get_item(index)? {
                 Some(item) => Ok(item),
-                None => project(row, ctor),
+                None => project(&self.0, row, ctor),
             })
             .collect()
     }
@@ -52,7 +62,7 @@ impl PyDirectory {
                 if let Some(item) = selected.get_item(index)? {
                     item
                 } else {
-                    let item = project(&self.0.files[index], ctor)?;
+                    let item = project(&self.0, &self.0.files[index], ctor)?;
                     selected.set_item(index, &item)?;
                     item
                 }
@@ -75,7 +85,26 @@ type PyResultSet = (
 #[pyfunction]
 fn wpk_directory(reader: &Bound<'_, PyAny>, strict: bool) -> PyResult<PyResultSet> {
     let source = PySource::new(reader)?;
-    let mut directory = match source.run(wpk::parse(&source, strict))? {
+    Ok(project_directory(source.run(wpk::parse(&source, strict))?))
+}
+
+/// 已持有本地 WAD 的读取锁，连续读取目录时无需逐次返回 Python。
+#[pyfunction]
+fn wpk_from_window(
+    py: Python<'_>,
+    file: &mut WadFile,
+    window: &WadWindow,
+    strict: bool,
+) -> PyResult<(PyResultSet, u64)> {
+    let (result, position) = py.detach(|| {
+        let source = FileSource::new(file, Some(window));
+        source.finish(ready(wpk::parse(&source, strict))?)
+    })?;
+    Ok((project_directory(result), position))
+}
+
+fn project_directory(result: Result<wpk::Directory, wpk::Diagnostic>) -> PyResultSet {
+    let mut directory = match result {
         Ok(dir) => dir,
         Err(issue) => {
             let mut dir = wpk::Directory::default();
@@ -90,7 +119,7 @@ fn wpk_directory(reader: &Bound<'_, PyAny>, strict: bool) -> PyResult<PyResultSe
         .drain(..)
         .map(|d| (d.offset, d.reason, d.header))
         .collect();
-    Ok((PyDirectory(directory), version, count, issues))
+    (PyDirectory(directory), version, count, issues)
 }
 
 #[pyfunction]
@@ -154,6 +183,7 @@ fn match_wem<'py>(
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyDirectory>()?;
     m.add_function(wrap_pyfunction!(wpk_directory, m)?)?;
+    m.add_function(wrap_pyfunction!(wpk_from_window, m)?)?;
     m.add_function(wrap_pyfunction!(wpk_read_length, m)?)?;
     m.add_function(wrap_pyfunction!(wem_size, m)?)?;
     m.add_function(wrap_pyfunction!(wem_status, m)?)?;

@@ -321,6 +321,11 @@ pub struct Window {
 }
 
 impl Window {
+    /// 原始条目可以在宿主文件中直接定位，其他条目必须经过窗口的解压逻辑。
+    pub fn is_raw(&self) -> bool {
+        matches!(self.contents, Contents::Raw(_))
+    }
+
     pub fn size(&self) -> u64 {
         u64::from(self.entry.size)
     }

@@ -3,10 +3,10 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 
 def sha256(path):
@@ -43,14 +43,16 @@ def export(tool, banks, directory):
             check=True,
         )
         if not xml.is_file() or not xml.stat().st_size:
-            raise ValueError(f"wwiser 未能为 {source} 导出有效 XML，请检查区块边界与工具诊断")
-        info = dict(
-            version=version[1],
-            tool_sha256=tool_hash,
-            bank=source.name,
-            bank_sha256=sha256(source),
-            xml_sha256=sha256(xml),
-        )
+            raise ValueError(
+                f"wwiser 未能为 {source} 导出有效 XML，请检查区块边界与工具诊断"
+            )
+        info = {
+            "version": version[1],
+            "tool_sha256": tool_hash,
+            "bank": source.name,
+            "bank_sha256": sha256(source),
+            "xml_sha256": sha256(xml),
+        }
         manifest.write_text(json.dumps(info, indent=2), encoding="utf-8")
 
 

@@ -115,21 +115,21 @@ from league_tools.formats import BIN, BNK, NativeHIRC, WAD, WPK
 from league_tools.tools import AudioEventMapper
 
 # 1. 解析BIN文件获取事件信息
-bin_file = BIN('annie_base.bin')
+bin_file = BIN("annie_base.bin")
 
 # 2. 默认推荐：直接解析 events.bnk 的音频事件结构
-hirc = NativeHIRC.from_bnk('annie_base_vo_events.bnk')
+hirc = NativeHIRC.from_bnk("annie_base_vo_events.bnk")
 
 # 3. 构建事件-音频映射
 mapper = AudioEventMapper(bin_file, hirc)
 mapping = mapper.build_mapping()
 
 # 4. 从WAD文件中提取资源
-wad = WAD('game_data.wad')
-wad.extract(['path/to/audio/file.bnk'], 'extracted/')
+wad = WAD("game_data.wad")
+wad.extract(["path/to/audio/file.bnk"], "extracted/")
 
 # 5. 处理WPK音频包
-wpk = WPK('audio_pack.wpk')
+wpk = WPK("audio_pack.wpk")
 wem_files = wpk.extract_files()
 ```
 
@@ -140,7 +140,7 @@ wem_files = wpk.extract_files()
 ```python
 try:
     # 文件解析操作
-    parser = FileParser('file.ext')
+    parser = FileParser("file.ext")
 except FileFormatSpecificHeaderError:
     # 处理文件头错误（通常表示格式不匹配）
     pass

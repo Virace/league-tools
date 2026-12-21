@@ -75,9 +75,9 @@ audio_groups = bin_file.data
 from league_tools import WAD, WADBuilder
 
 # 从零创建 WAD
-WADBuilder() \
-    .add("plugins/demo/config.json", b'{"enabled": true}') \
-    .save("demo.wad.client")
+WADBuilder().add("plugins/demo/config.json", b'{"enabled": true}').save(
+    "demo.wad.client"
+)
 
 # 打开已有 WAD，替换其中的文件（output 省略则覆盖源文件）
 wad = WAD("path/to/archive.wad.client")

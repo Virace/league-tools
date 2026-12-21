@@ -33,7 +33,9 @@ class Integrity:
     def _report(self, offset: int, reason: str, error_type=None):
         diagnostic = ParseDiagnostic(self.source, offset, reason)
         if self.strict:
-            error = (error_type or self.format_error)(f"{self.source} @ {offset}: {reason}")
+            error = (error_type or self.format_error)(
+                f"{self.source} @ {offset}: {reason}"
+            )
             error.diagnostic = diagnostic
             raise error
         self.diagnostics.append(diagnostic)

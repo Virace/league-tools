@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from league_tools import _native
 
-from .section.HIRC import Action
+from .section.hierarchy import Action
 
 if TYPE_CHECKING:
     from .native_hirc import NativeBank

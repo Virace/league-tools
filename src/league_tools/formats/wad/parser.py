@@ -16,7 +16,10 @@ from league_tools.core.section import Archive
 from league_tools.core.window import EntryWindow, RangeSource
 from league_tools.utils.type_hints import DataSource, StrPath
 
+from .snapshot import WADSnapshot
+
 logger = logging.getLogger(__name__)
+WADFormatError = _native.WADFormatError
 MalformedSubchunkError = _native.MalformedSubchunkError
 
 
@@ -59,6 +62,36 @@ class WadHeaderAnalyzer(Archive):
         self._set_header(_native.wad_header(self._data))
 
 
+class _LocalWadWindow(EntryWindow):
+    """直接借用本地 WAD 文件解析未压缩条目，游标仍属于此窗口。"""
+
+    def __init__(
+        self,
+        owner: WAD,
+        view: _native.WadWindow,
+        read: Callable[[int, int], bytes],
+        validate: Callable[[], None],
+    ) -> None:
+        super().__init__(view.size, partial(view.read, read), validate=validate)
+        self._local: tuple[WAD, _native.WadWindow] | None = owner, view
+
+    def _parse_native(self, parser, *args):
+        """在同一个读取锁内验证窗口归属并解析，原位重建不能在中途换掉文件。"""
+        local = self._local
+        if local is None:
+            raise ValueError("条目已关闭")
+        owner, view = local
+        with owner._read_lock:
+            self.tell()
+            result, position = parser(owner._data, view, *args)
+            self.seek(position)
+            return result
+
+    def close(self) -> None:
+        super().close()
+        self._local = None
+
+
 class WAD(WadHeaderAnalyzer):
     """持有输入流，支持并发读取不同条目。原位重建后需重新选取条目。"""
 
@@ -72,12 +105,28 @@ class WAD(WadHeaderAnalyzer):
         subchunktoc: bytes | None = None,
     ) -> None:
         self._read_lock = threading.RLock()
-        self._source_path = (
-            Path(data).absolute() if isinstance(data, (str, os.PathLike)) else None
-        )
         self._logical_name = name
-        super().__init__(data)
+        if isinstance(data, (str, os.PathLike)):
+            self._open_path(data)
+        else:
+            self._source_path = None
+            super().__init__(data)
         self._toc = subchunktoc
+
+    def _open_path(self, path: StrPath) -> None:
+        filename = os.fspath(path)
+        self._source_path = (
+            path if isinstance(path, Path) else Path(filename)
+        ).absolute()
+        try:
+            self._data, self._directory = _native.WadDirectory.open_path(filename)
+        except OSError as exc:
+            exc.filename = filename
+            if isinstance(exc, FileNotFoundError):
+                logger.error("文件未找到: %s", exc)
+            raise
+        self._source = str(self._logical_name or filename)
+        self._init_directory()
 
     @classmethod
     def from_source(
@@ -107,7 +156,12 @@ class WAD(WadHeaderAnalyzer):
         self._source = str(
             self._logical_name or getattr(self._data.buffer, "name", "<WAD>")
         )
+        self._stream_version = getattr(self._data.buffer, "version", None)
         self._directory = _native.WadDirectory(self._data)
+        self._validate_source()
+        self._init_directory()
+
+    def _init_directory(self) -> None:
         self._set_header(self._directory.header())
         self._files: list[WADSection] | None = None
         self._selected: dict[int, WADSection] | tuple[WADSection, ...] = {}
@@ -116,9 +170,22 @@ class WAD(WadHeaderAnalyzer):
     def _validate_source(self) -> None:
         if self._data is None:
             raise ValueError("WAD 已关闭")
-        if isinstance(self._data.buffer, EntryWindow):
+        if self._source_path is not None:
+            return
+        stream = self._data.buffer
+        if isinstance(stream, EntryWindow):
             # 即使命中目录、解压块或整条缓存，仍须检查区间源的固定版本。
-            self._data.buffer.tell()
+            stream.tell()
+        elif getattr(stream, "version", None) != self._stream_version:
+            raise OSError("WAD 输入流的版本已改变")
+        elif stream is None or getattr(stream, "closed", False):
+            raise ValueError("WAD 输入流已关闭")
+
+    def snapshot(self) -> WADSnapshot:
+        """导出只读目录。直接使用原始行，不受可变 files 列表和条目对象影响。"""
+        with self._read_lock:
+            self._validate_source()
+            return WADSnapshot(self._directory.snapshot())
 
     @property
     def files(self) -> list[WADSection]:
@@ -176,7 +243,7 @@ class WAD(WadHeaderAnalyzer):
 
     def _validate_entry(self, entry: WADSection) -> None:
         self._validate_source()
-        i = entry._ordinal
+        i = getattr(entry, "_ordinal", -1)
         if isinstance(self._selected, dict):
             valid = self._selected.get(i) is entry
         else:
@@ -199,8 +266,12 @@ class WAD(WadHeaderAnalyzer):
                 or offset + length > self._data.end
             ):
                 raise ValueError("WAD 数据越界")
+            if self._source_path is not None:
+                return self._data.read_at(offset, length)
             self._data.seek(offset, 0)
             data = self._data.bytes(length)
+            if not isinstance(self._data.buffer, EntryWindow):
+                self._validate_source()
         if len(data) != length:
             raise EOFError("WAD 数据截断")
         return data if isinstance(data, bytes) else bytes(data)
@@ -230,7 +301,10 @@ class WAD(WadHeaderAnalyzer):
             with self._read_lock:
                 self._validate_entry(entry)
 
-        window = EntryWindow(view.size, partial(view.read, read), validate=validate)
+        if self._source_path is not None and view.is_raw:
+            window = _LocalWadWindow(self, view, read, validate)
+        else:
+            window = EntryWindow(view.size, partial(view.read, read), validate=validate)
         window.source = f"{name}#{entry.path_hash:016x}[{entry._ordinal}]"
         return window
 
@@ -280,7 +354,7 @@ class WAD(WadHeaderAnalyzer):
             return None
         try:
             data = self.read_entry(file) if data is None else self._decode(file, data)
-        except (ValueError, MalformedSubchunkError) as exc:
+        except WADFormatError as exc:
             logger.error("解压缩文件失败: %s", exc)
             return None
         if raw:
@@ -339,5 +413,4 @@ class WAD(WadHeaderAnalyzer):
 
     def _reopen(self, output: Path) -> None:
         """原位替换完成或失败后重开路径，并重新加载目录。"""
-        self._source_path = Path(output).absolute()
-        super().__init__(output)
+        self._open_path(output)

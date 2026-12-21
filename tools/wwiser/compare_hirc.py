@@ -1,12 +1,14 @@
 """按原始 XML 字段独立求解媒体，逐项比较原生对象和事件候选。"""
 
 import argparse
+import json
 from dataclasses import dataclass
 from pathlib import Path
-import json
-from xml_parser import MultiRootXmlParser
-from league_tools import NativeHIRC
+
 from export_xml import sha256
+from xml_parser import MultiRootXmlParser
+
+from league_tools import NativeHIRC
 
 GROUPS = {
     2: "sounds",
@@ -42,7 +44,12 @@ class Reference:
 def project(xml, bank_name):
     roots = list(
         MultiRootXmlParser().iter_roots(
-            xml, parser_options={"no_network": True, "resolve_entities": False, "recover": False}
+            xml,
+            parser_options={
+                "no_network": True,
+                "resolve_entities": False,
+                "recover": False,
+            },
         )
     )
     if len(roots) != 1:
@@ -55,8 +62,11 @@ def project(xml, bank_name):
     graph = {}
     for node in root.findall('.//list[@name="listLoadedItem"]/object'):
 
-        def values(name, path=".//"):
-            return [int(f.get("value")) for f in node.findall(f'{path}field[@name="{name}"]')]
+        def values(name, path=".//", node=node):
+            return [
+                int(f.get("value"))
+                for f in node.findall(f'{path}field[@name="{name}"]')
+            ]
 
         def one(name):
             return values(name)[0]
@@ -77,15 +87,23 @@ def project(xml, bank_name):
                 if values("bankType"):
                     fields["bank_type"] = one("bankType")
             if fields["action_type"] == 0x1901:
-                fields.update(switch_group_id=one("ulSwitchGroupID"), switch_state_id=one("ulSwitchStateID"))
+                fields.update(
+                    switch_group_id=one("ulSwitchGroupID"),
+                    switch_state_id=one("ulSwitchStateID"),
+                )
             if fields["action_type"] == 0x1204:
-                fields.update(state_group_id=one("ulStateGroupID"), target_state_id=one("ulTargetStateID"))
+                fields.update(
+                    state_group_id=one("ulStateGroupID"),
+                    target_state_id=one("ulTargetStateID"),
+                )
         elif kind == 2:
             fields.update(source_id=one("sourceID"), stream_type=one("StreamType"))
         elif kind == 11:
             fields["file_ids"] = values("sourceID", './/list[@name="pPlaylist"]//')
         elif kind in GROUPS:
-            fields.update(child_ids=values("ulChildID"), direct_parent_id=one("DirectParentID"))
+            fields.update(
+                child_ids=values("ulChildID"), direct_parent_id=one("DirectParentID")
+            )
             if kind in (12, 13):
                 fields["playback_ids"] = [
                     v for v in values("audioNodeId" if kind == 12 else "SegmentID") if v
@@ -123,7 +141,9 @@ def compare(path, xml, partial=False):
 
     def check(key, field, expected, actual):
         if expected != actual:
-            differences.append(dict(id=key, field=field, xml=expected, native=actual))
+            differences.append(
+                {"id": key, "field": field, "xml": expected, "native": actual}
+            )
 
     check(None, "version", version, bank.version)
     if not partial:
@@ -143,21 +163,37 @@ def compare(path, xml, partial=False):
             check(key, field, expected, getattr(obj, field, None))
         if ref.kind == 4:
             count += 1
-            check(key, "media", media(graph, key), list(native.resolve_event(key).referenced_ids))
-    return dict(bank=path.name, version=version, events=count, differences=differences)
+            check(
+                key,
+                "media",
+                media(graph, key),
+                list(native.resolve_event(key).referenced_ids),
+            )
+    return {
+        "bank": path.name,
+        "version": version,
+        "events": count,
+        "differences": differences,
+    }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--xml", type=Path, required=True, help="同名 XML 所在目录或指定文件")
-    parser.add_argument("--partial", action="store_true", help="只核对 XML 投影中的对象")
+    parser.add_argument(
+        "--xml", type=Path, required=True, help="同名 XML 所在目录或指定文件"
+    )
+    parser.add_argument(
+        "--partial", action="store_true", help="只核对 XML 投影中的对象"
+    )
     parser.add_argument("banks", type=Path, nargs="+")
     args = parser.parse_args()
     if args.xml.is_file() and len(args.banks) > 1:
         parser.error("单一 XML 必须对应单一 BNK")
     failed = False
     for path in args.banks:
-        xml = args.xml / path.with_suffix(".xml").name if args.xml.is_dir() else args.xml
+        xml = (
+            args.xml / path.with_suffix(".xml").name if args.xml.is_dir() else args.xml
+        )
         report = compare(path, xml, args.partial)
         print(json.dumps(report, ensure_ascii=False))
         failed |= bool(report["differences"])

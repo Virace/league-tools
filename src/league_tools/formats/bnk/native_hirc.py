@@ -13,7 +13,7 @@ from league_tools.core.binary import BinaryReader
 from league_tools.utils.type_hints import DataSource
 
 from .resolver import EventResult, PlaybackResult, resolve_event, resolve_playback
-from .section.HIRC import (
+from .section.hierarchy import (
     Action,
     Event,
     LayerCntr,

@@ -6,13 +6,12 @@
 # @Software: Pycharm
 # @Create  : 2025/4/26 3:15
 # @Update  : 2025/7/28 0:36
-# @Detail  : 
+# @Detail  :
 
 
 import json
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
 
 
 @dataclass(eq=True)
@@ -70,8 +69,8 @@ class EventData:
     """事件数据类"""
 
     category: str
-    events: List[StringHash] = field(default_factory=list)
-    bank_path: List[str] = field(default_factory=list)
+    events: list[StringHash] = field(default_factory=list)
+    bank_path: list[str] = field(default_factory=list)
 
     @staticmethod
     def dump_cls():
@@ -159,7 +158,7 @@ class MusicData:
     defeat_banner_sound: str = ""
     ambient_event: str = ""
     # 存储未知字段，键为字段标记哈希，值为对应的数据
-    unknown_fields: Dict[int, str] = field(default_factory=dict)
+    unknown_fields: dict[int, str] = field(default_factory=dict)
 
     @staticmethod
     def dump_cls():
@@ -224,8 +223,8 @@ class AudioGroup:
     皮肤文件和非皮肤文件通用
     """
 
-    bank_units: List[EventData] = field(default_factory=list)
-    music: Optional[MusicData] = None
+    bank_units: list[EventData] = field(default_factory=list)
+    music: MusicData | None = None
 
     @staticmethod
     def dump_cls():
@@ -266,7 +265,7 @@ class AudioGroup:
             EventData.from_dict(unit_data) for unit_data in data.get("bank_units", [])
         ]
         music = None
-        if "music" in data and data["music"]:
+        if data.get("music"):
             music = MusicData.from_dict(data["music"])
 
         return cls(bank_units=bank_units, music=music)

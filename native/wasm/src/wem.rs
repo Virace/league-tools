@@ -1,6 +1,6 @@
 //! 裸 WEM 的头部与短段判定，不要求调用方提供媒体包或 WAD。
 use crate::abi::*;
-use league_tools_media as wem;
+use league_tools_core::media as wem;
 
 #[no_mangle]
 pub extern "C" fn candidate_prefix(length: usize, expected: u64, candidate: u64) -> usize {
