@@ -1,6 +1,6 @@
 # 从 test 到 package 发布 league-tools
 
-日常开发和回归使用 `test`。默认分支 `package` 通过 PR 接收待发布的变更。发布 GitHub Release 后，[发布工作流](../.github/workflows/python-publish.yml) 会构建并上传到 PyPI。
+日常开发和回归使用 `test`。默认分支 `package` 通过 PR 接收待发布的变更。发布 GitHub Release 后，[Python 工作流](../.github/workflows/python-publish.yml) 会构建并上传到 PyPI。[Web 发布到 npm](#web-发布到-npm) 由独立标签触发。
 
 ## 发布前验证
 
@@ -26,7 +26,35 @@ Python 的 `xxhash` 和 `zstd` 只用于测试对照。Dependabot 将它们归�
 3. 推送发布分支并向 `package` 创建 PR。核对变更文件、评论和 [Package CI](../.github/workflows/package-ci.yml)。检查包括两个 Python 版本的源码测试、从 sdist 构建以及五个平台的原生 wheel。解决冲突或失败后，重新检查最新提交。
 4. 获准后压缩合并，记录合并提交。重新获取 `origin/package`，核对合并结果、版本号和提交内容。若合并期间分支前进，先确定实际待发布的提交，避免误标其他变更。
 
-## 创建标签和 GitHub Release
+## Web 发布到 npm
+
+[Publish Web Package](../.github/workflows/web-publish.yml) 手动运行时只构建和试装，可下载 `league-tools-web` 归档。只有新推送的 `web-vX.Y.Z` 正式版标签会触发 npm 发布。无需创建 Web GitHub Release。
+
+### 首次绑定
+
+1. 在 GitHub 为 `Virace/league-tools` 配置环境 `npm`，部署来源仅允许标签 `web-v*`。确认 `web-publish.yml` 已进入 `package`。
+2. [npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust/) 要求包已存在。本包已用 `league-tools-web@0.0.0` 占位，无需再次从本机发布。首次上传后 `bootstrap` 和 `latest` 都指向占位包，不含运行时代码。首个正式版由工作流更新 `latest`。
+3. 在 npm 包设置的 [Trusted publishing](https://docs.npmjs.com/trusted-publishers/) 中选择 GitHub Actions，填入下方命令对应的仓库、工作流文件名和环境，仅允许 `npm publish`。也可在已登录的本机执行以下命令，任选一种方式即可。
+
+```powershell
+npm trust github league-tools-web --repo Virace/league-tools --file web-publish.yml --env npm --allow-publish --registry=https://registry.npmjs.org
+```
+
+新绑定需在 [48 小时内](https://github.blog/changelog/2026-10-02-unvalidated-npm-trusted-publishing-configurations-now-expire/) 通过工作流成功发布一次。只有发布作业有 OIDC 权限，仓库无需配置 `NPM_TOKEN`。
+
+### 每次发布
+
+1. 同步 `web/package.json` 和 `web/package-lock.json` 的版本，按 [Web 构建及验证说明](../web/README.md) 在本地核对。合入 `package` 后确认目标提交和 npm 上的已有版本。
+2. 用实际版本和已核对的提交替换下例占位符。工作流检查标签与包版本一致，且提交已合入 `package`。
+
+```sh
+git tag -a web-vX.Y.Z <合并提交> -m "league-tools-web X.Y.Z"
+git push origin refs/tags/web-vX.Y.Z
+```
+
+3. 工作流构建全部预设 Wasm，离线安装并加载打包后的事件入口，再将同一份归档发布到 npm。用 `npm view league-tools-web dist-tags --registry=https://registry.npmjs.org` 核对 `latest`。若发布失败，先确认该版本未上传，再重跑失败作业。
+
+## Python 创建标签和 GitHub Release
 
 将下列占位符替换为正式版本和已核对的合并提交。标签去掉 `v` 后须与项目版本完全一致。
 

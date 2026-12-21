@@ -1,0 +1,104 @@
+name: Publish Web Package
+
+on:
+  push:
+    tags:
+      - 'web-v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '24.22.2'
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || github.event.created
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: 核对包名、版本和发布来源
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import pkg from './web/package.json' with { type: 'json' };
+          import lock from './web/package-lock.json' with { type: 'json' };
+          assert.equal(pkg.name, 'league-tools-web');
+          assert.equal(pkg.version, lock.version);
+          assert.equal(pkg.version, lock.packages[''].version);
+          if (process.env.GITHUB_EVENT_NAME === 'push') {
+            assert.equal(process.env.GITHUB_REF_NAME, 'web-v' + pkg.version);
+          }
+          JS
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            git merge-base --is-ancestor HEAD origin/package || {
+              echo "::error::Web 标签必须指向已合入 package 的提交"
+              exit 1
+            }
+          fi
+
+      - name: 构建 TypeScript 和所有预设 Wasm
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          npm --prefix web ci --ignore-scripts
+          npm --prefix web run build
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+
+      - name: 打包并从独立目录加载 npm 归档
+        run: |
+          mkdir dist "$RUNNER_TEMP/consumer"
+          npm pack ./web --ignore-scripts --pack-destination dist
+          npm install --prefix "$RUNNER_TEMP/consumer" --offline --ignore-scripts \
+            --no-save --no-package-lock --no-audit --no-fund "$GITHUB_WORKSPACE"/dist/*.tgz
+          cd "$RUNNER_TEMP/consumer"
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          import { createEvents } from 'league-tools-web';
+          const wasm = readFileSync(new URL(import.meta.resolve('league-tools-web/events.wasm')));
+          const events = await createEvents(wasm);
+          events.graph().close();
+          JS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: league-tools-web
+          path: dist/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.repository == 'Virace/league-tools'
+    runs-on: ubuntu-24.04
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/league-tools-web
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: league-tools-web
+          path: dist
+
+      - name: 通过 npm Trusted Publishing 发布已验证的归档
+        working-directory: dist
+        run: |
+          npm publish "./league-tools-web-${GITHUB_REF_NAME#web-v}.tgz" \
+            --ignore-scripts --access public --tag latest --registry=https://registry.npmjs.org
