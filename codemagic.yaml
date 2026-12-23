@@ -1,0 +1,75 @@
+workflows:
+  arm-wheel-test:
+    name: Test league-tools 3.0.1 on Apple Silicon
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: latest
+    scripts:
+      - name: Check ARM64 and fetch the release source
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          sw_vers
+          uname -m
+          [[ "$(uname -m)" == arm64 ]]
+          xcodebuild -version
+
+          # 配置来自测试分支，源码只取已核对的正式标签。
+          commit=6bb6d4a3f421f466cf8dbd5e2da4ea5fec3af2ff
+          git fetch --no-tags --depth=1 https://github.com/Virace/league-tools.git refs/tags/v3.0.1
+          [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" == "$commit" ]]
+          git worktree add --detach release-src "$commit"
+          git -C release-src rev-parse HEAD
+
+      - name: Prepare Rust and uv
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          if ! command -v cargo >/dev/null; then
+            brew install rust
+          fi
+          rustc -vV
+          cargo --version
+          python3 -m venv .ci-uv
+          .ci-uv/bin/python -m pip install --disable-pip-version-check uv==0.13.17
+          .ci-uv/bin/uv --version
+
+      - name: Build and test the wheel on Python 3.10 and 3.15
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          export PATH="$PWD/.ci-uv/bin:$PATH"
+          export UV_PYTHON_PREFERENCE=only-managed
+          cd release-src
+          uv run --no-project --python 3.15 --with maturin==1.16.0 \
+            maturin build --locked --release --out dist
+          shopt -s nullglob
+          wheels=(dist/league_tools-3.0.1-cp310-abi3-macosx_*_arm64.whl)
+          [[ ${#wheels[@]} == 1 ]]
+          wheel="${wheels[0]}"
+          for py in 3.10 3.15; do
+            uv run --isolated --locked --only-group dev --python "$py" --with "./$wheel" python -I -c '
+          import platform
+          import sys
+          import pytest
+          from league_tools import _native
+          print(sys.version, platform.machine(), _native.__file__)
+          assert platform.machine() == "arm64"
+          sys.exit(pytest.main(["-q", "tests"]))'
+          done
+
+          # 两次试装通过后才把成品放进可下载目录。
+          unzip -p "$wheel" 'league_tools/_native*.so' > native-check.so
+          [[ "$(lipo -archs native-check.so)" == arm64 ]]
+          xcrun vtool -show-build native-check.so
+          mkdir ../verified
+          cp "$wheel" ../verified/
+          cd ../verified
+          shasum -a 256 *.whl | tee SHA256SUMS
+          git -C ../release-src rev-parse HEAD > source-commit.txt
+    artifacts:
+      - verified/*.whl
+      - verified/SHA256SUMS
+      - verified/source-commit.txt
