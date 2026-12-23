@@ -251,6 +251,8 @@ impl Traversal {
                 continue;
             }
             let files = match node {
+                // 静音是已知的播放分支，和普通声音混用时也不构成缺失或空对象。
+                Some(Node::Sound { silent: true, .. }) => continue,
                 Some(Node::Sound { source, .. }) => std::slice::from_ref(source),
                 Some(Node::Track(ids)) => ids.as_slice(),
                 Some(Node::Container {

@@ -1,5 +1,9 @@
 # 事件与媒体接口迁移
 
+## Python 3.0.1 发布说明
+
+修复 Wwise Silence 被当成音频文件的问题。仅有静音的事件仍能查到，状态为 `empty`。同一事件含其他声音时照常返回可播放文件。读取 Sound 原始对象时可用 `is_silence` 区分静音源。
+
 ## Python 3.0.0 发布说明
 
 - Python 统一使用 Rust 原生扩展，移除纯 Python 后端及切换入口。安装包不再依赖 Python 的 xxhash 和 zstd。
@@ -127,6 +131,7 @@ for edge, owners in zip(result.edges, result.edge_banks):
 
 - `missing_banks` 返回 `MissingBankRef(edge_index, bank, action_id, target_id, bank_id, bank_type)`。`bank` 是动作来源，末两项是显式引用的目标身份。类型可为 `None`。库内缺对象仍查 `missing_ids`，多个匹配查 `ambiguous_banks`。
 - `media_sources` 返回 `MediaSource(edge_index, bank, object_id, media_id)`，覆盖每条 media 边，含结构引用、同号多库及多对象。它说明哪个 Bank 中的对象声明了媒体。播放候选仍看 `play.media_ids`，WPK 或 DATA 中的物理位置由应用核对。
+- Wwise Silence（`0x00650002`）产生静音，保留 Sound 原始 `source_id`。Python 对象可查 `is_silence`。简表、播放候选和预加载声明都不把该源编号当成媒体。仅播放静音时返回 `empty`，与正常声音混用时静音分支不产生缺口。
 
 佐伊皮肤 1 的动作 1010273614 指向 Bank 2741854553 中的 615736971。显式加入基础 VO 库后，候选从 18 增至 30。两个库都声明此事件，查询时须传入原始 Bank 名。sources 列出参与解析的库，edge_banks 与 edges 逐项对应，未确认的目标库为 None。目标库有多个同身份来源时，status 为 ambiguous，ambiguous_banks 保留动作 ID 和可选库名。非播放动作仍不产生可交付的 media_ids。
 

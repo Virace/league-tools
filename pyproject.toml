@@ -1,6 +1,6 @@
 [project]
 name = "league-tools"
-version = "3.0.0"
+version = "3.0.1"
 description = "基于 Rust 的 WAD、BIN、BNK、WPK 文件处理与音频事件查询"
 authors = [{ name = "Virace", email = "Virace@aliyun.com" }]
 keywords = ["league", "wad", "bnk"]

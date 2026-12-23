@@ -37,6 +37,7 @@ class Sound:
     object_id: int
     source_id: int
     stream_type: int
+    is_silence: bool = False
 
 
 @dataclass
