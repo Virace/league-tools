@@ -70,10 +70,13 @@ gh release create vX.Y.Z --verify-tag --target package --title vX.Y.Z --notes-fi
 
 首次启用前，将 [原生构建](../.github/workflows/native-wheels.yml) 和 [Python 发布](../.github/workflows/python-publish.yml) 一起合入默认分支 `package`。在 GitHub 仓库的 Settings → Environments 创建 `macos-arm-retry`，将 [Wait timer](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#wait-timer) 设为 120 分钟。此环境只计时，无需添加密钥。等待期间不占用 runner。配置缺失导致提前启动时，[调度脚本](../.github/scripts/release_macos_arm.py)会停止，防止连续发起请求。
 
+如需备用机器，在 Codemagic 个人账户绑定本仓，使用根目录的 [codemagic.yaml](../codemagic.yaml)。在 GitHub 的 Settings → Secrets and variables → Actions 中添加仓库变量 `CODEMAGIC_APP_ID` 和仓库密钥 `CODEMAGIC_API_TOKEN`。令牌仅供 [GitHub 调度步骤](../.github/scripts/codemagic_arm.py)调用 [Codemagic API](https://codemagic.io/api/v3/schema)，不传给构建机。个人账户保持按量付费关闭。无需设置推送触发器或在 Codemagic 设置 PyPI 凭据。
+
 1. 先保存源码包、Windows x64、Linux x64 和 ARM64、macOS Intel 共五份归档。每次尝试前检查同一次发布的五份归档仍可用。PR 检查仍并行构建五个平台。
 2. 单独启动 macOS ARM64 构建，传入校验过的源码提交。默认从作业入队起等 5 分钟。手动运行 `Publish Python Package` 时可用 `arm_queue_minutes` 指定 1 至 60 的整数。每约 10 秒查询一次，拿到机器后可继续编译和测试，排队上限不会截断构建。
-3. 到时仍在排队且未分配机器时，只取消这次 ARM 运行。确认取消且没有启动过步骤后，至少等两小时再试，最多重试三次，含首次共四次。已分配机器、人工取消、编译或测试失败、接口状态不明、原归档缺失或过期均不触发自动重试。
-4. ARM 成功后，原发布只从该次调度返回的运行编号下载 ARM wheel，配齐原有五份文件，检查版本、ABI 和各平台各一份，再由同一个上传作业发布。单独启动 `Native wheels` 只能构建 ARM，不能上传 PyPI。
+3. 到时仍在排队时，只取消这次 ARM 运行。首次确认取消且全程未分配机器后，尝试一次 Codemagic M2。构建机核对工作流提交及发布标签指向的源码提交，编译并在 Python 3.10 和 3.15 各试装一次。GitHub 只接收本次构建的归档，检查提交、文件名、SHA-256 和原生扩展架构。
+4. 未设置令牌、免费额度耗尽（HTTP 402）或 M2 排队 30 分钟仍未启动时，回到 GitHub，每隔至少两小时再试一次，最多重试三次。已经开始的编译或测试失败、人工取消、接口状态不明、原归档缺失或过期均停止发布。
+5. GitHub 构建成功时，从对应的子运行下载 ARM wheel。M2 构建成功时，从本次主运行下载 `codemagic-macos-arm64`。与原五份文件配齐后，检查版本、ABI 和每个平台的文件数量，由同一个上传作业发布。独立启动 `Native wheels` 或 Codemagic 都不能上传 PyPI。
 
 ## 核对发布结果
 
@@ -83,7 +86,7 @@ gh release create vX.Y.Z --verify-tag --target package --title vX.Y.Z --notes-fi
 
 ## 发布失败时
 
-先检查失败步骤、PyPI 已有文件和原运行中的归档。若尚未上传，优先在原发布内[只重跑失败的作业](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)，后续上传会随之执行。原任务从首次运行算起可重跑 30 天，同时需要归档仍可下载。分拆前的旧任务选择原矩阵的 `macos-arm64`，新任务选择原发布中失败的 ARM 调度作业。重跑沿用原工作流版本。若手动取消主发布，检查日志链接中的独立 ARM 运行是否仍在执行。
+先检查失败步骤、PyPI 已有文件和原运行中的归档。若尚未上传，优先在原发布内[只重跑失败的作业](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)，后续上传会随之执行。原任务从首次运行算起可重跑 30 天，同时需要归档仍可下载。分拆前的旧任务选择原矩阵的 `macos-arm64`，新任务选择原发布中失败的 ARM 调度作业。重跑沿用原工作流版本。若手动取消主发布，检查日志链接中的 GitHub ARM 子运行或 Codemagic 构建是否仍在执行。
 
 重新手动触发 `python-publish.yml` 须传入 `tag_name`，标签必须指向当前 `package` 分支的最新提交。默认重新构建。若原 GitHub Release 只差 ARM，可在 `reuse_release_run` 填入原发布的运行编号。工作流只接受同仓库、同标签、同源码提交且失败或取消的 Release 触发记录，五份原归档须齐全且有效。手动运行或 PR 的归档不能作为来源。
 

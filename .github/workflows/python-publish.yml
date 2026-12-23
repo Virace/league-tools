@@ -138,8 +138,8 @@ jobs:
       actions: write
       contents: read
     outputs: &arm-outputs
-      run_id: ${{ steps.arm.outputs.run_id }}
-      retry_at: ${{ steps.arm.outputs.retry_at }}
+      run_id: ${{ steps.arm.outputs.run_id || steps.codemagic.outputs.run_id }}
+      retry_at: ${{ !steps.codemagic.outputs.run_id && steps.arm.outputs.retry_at || '' }}
     steps: &arm-steps
       - uses: actions/checkout@v6
         with:
@@ -154,6 +154,24 @@ jobs:
           REUSE_RELEASE_RUN: ${{ inputs.reuse_release_run }}
           ARM_QUEUE_MINUTES: ${{ inputs.arm_queue_minutes || '5' }}
         run: python3 -I .github/scripts/release_macos_arm.py
+
+      - name: Use Codemagic M2 only after the first GitHub queue timeout
+        id: codemagic
+        if: ${{ steps.arm.outputs.retry_at && !env.RETRY_AT }}
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          CODEMAGIC_APP_ID: ${{ vars.CODEMAGIC_APP_ID }}
+          RELEASE_SHA: ${{ needs.validate-release.outputs.commit }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag_name }}
+        run: python3 -I .github/scripts/codemagic_arm.py
+
+      - name: Archive the verified M2 wheel in the parent run
+        if: steps.codemagic.outputs.run_id != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: codemagic-macos-arm64
+          path: verified-arm/*.whl
+          if-no-files-found: error
 
   arm-retry-1:
     needs: [validate-release, arm]
@@ -235,7 +253,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ needs.arm.outputs.run_id || needs.arm-retry-1.outputs.run_id || needs.arm-retry-2.outputs.run_id || needs.arm-retry-3.outputs.run_id }}
-          name: native-wheel-macos-arm64
+          name: ${{ needs.arm.outputs.run_id == github.run_id && 'codemagic-macos-arm64' || 'native-wheel-macos-arm64' }}
           path: dist/
 
       - name: Check distribution set before publishing
