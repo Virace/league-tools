@@ -66,6 +66,15 @@ gh release create vX.Y.Z --verify-tag --target package --title vX.Y.Z --notes-fi
 
 推送标签后，发布 GitHub Release 才会触发自动上传。工作流检查 `release.target_commitish` 为 `package`，校验标签版本，再从同一提交构建全部产物。
 
+### macOS ARM64 排队和重试
+
+首次启用前，将 [原生构建](../.github/workflows/native-wheels.yml) 和 [Python 发布](../.github/workflows/python-publish.yml) 一起合入默认分支 `package`。在 GitHub 仓库的 Settings → Environments 创建 `macos-arm-retry`，将 [Wait timer](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#wait-timer) 设为 120 分钟。此环境只计时，无需添加密钥。等待期间不占用 runner。配置缺失导致提前启动时，[调度脚本](../.github/scripts/release_macos_arm.py)会停止，防止连续发起请求。
+
+1. 先保存源码包、Windows x64、Linux x64 和 ARM64、macOS Intel 共五份归档。每次尝试前检查同一次发布的五份归档仍可用。PR 检查仍并行构建五个平台。
+2. 单独启动 macOS ARM64 构建，传入校验过的源码提交。默认从作业入队起等 5 分钟。手动运行 `Publish Python Package` 时可用 `arm_queue_minutes` 指定 1 至 60 的整数。每约 10 秒查询一次，拿到机器后可继续编译和测试，排队上限不会截断构建。
+3. 到时仍在排队且未分配机器时，只取消这次 ARM 运行。确认取消且没有启动过步骤后，至少等两小时再试，最多重试三次，含首次共四次。已分配机器、人工取消、编译或测试失败、接口状态不明、原归档缺失或过期均不触发自动重试。
+4. ARM 成功后，原发布只从该次调度返回的运行编号下载 ARM wheel，配齐原有五份文件，检查版本、ABI 和各平台各一份，再由同一个上传作业发布。单独启动 `Native wheels` 只能构建 ARM，不能上传 PyPI。
+
 ## 核对发布结果
 
 - [原生构建](../.github/workflows/native-wheels.yml) 覆盖 Windows x64、Linux x86_64 和 ARM64、macOS Intel 和 Apple Silicon。每个 abi3 wheel 都在目标平台的 CPython 3.10 和 3.15 上隔离安装、加载扩展并运行测试。
@@ -74,4 +83,8 @@ gh release create vX.Y.Z --verify-tag --target package --title vX.Y.Z --notes-fi
 
 ## 发布失败时
 
-先检查失败步骤和 PyPI 已有文件。若尚未上传，修复运行环境或 Trusted Publisher 配置后可以重新运行失败任务。手动触发 `python-publish.yml` 时传入 `tag_name`，工作流要求该标签指向当前 `package` 分支的最新提交。若已有部分文件，先核对文件名与摘要，避免重复上传。已发布的代码需要修正时，使用新版本号和新标签。
+先检查失败步骤、PyPI 已有文件和原运行中的归档。若尚未上传，优先在原发布内[只重跑失败的作业](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)，后续上传会随之执行。原任务从首次运行算起可重跑 30 天，同时需要归档仍可下载。分拆前的旧任务选择原矩阵的 `macos-arm64`，新任务选择原发布中失败的 ARM 调度作业。重跑沿用原工作流版本。若手动取消主发布，检查日志链接中的独立 ARM 运行是否仍在执行。
+
+重新手动触发 `python-publish.yml` 须传入 `tag_name`，标签必须指向当前 `package` 分支的最新提交。默认重新构建。若原 GitHub Release 只差 ARM，可在 `reuse_release_run` 填入原发布的运行编号。工作流只接受同仓库、同标签、同源码提交且失败或取消的 Release 触发记录，五份原归档须齐全且有效。手动运行或 PR 的归档不能作为来源。
+
+若 PyPI 已有部分文件，先核对文件名与摘要，避免重复上传。已发布的代码需要修正时，使用新版本号和新标签。
