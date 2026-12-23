@@ -1,0 +1,78 @@
+workflows:
+  macos-arm-release:
+    name: Build the release wheel on Apple Silicon
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: latest
+    scripts:
+      - name: Check ARM64 and fetch the release source
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          sw_vers
+          uname -m
+          [[ "$(uname -m)" == arm64 ]]
+          xcodebuild -version
+
+          # 工作流提交和要打包的提交可以不同，按 GitHub 核准的标签取源码。
+          [[ "$(git rev-parse HEAD)" == "$WORKFLOW_SHA" ]]
+          [[ "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch --no-tags --depth=1 https://github.com/Virace/league-tools.git "refs/tags/$RELEASE_TAG"
+          [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" == "$RELEASE_SHA" ]]
+          git worktree add --detach release-src "$RELEASE_SHA"
+          git -C release-src rev-parse HEAD
+
+      - name: Prepare Rust and uv
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          # 只装 rustc、标准库与 Cargo，避免安装 Homebrew 的完整 LLVM。
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v cargo >/dev/null; then
+            curl -fsSL --retry 2 -o rustup-init \
+              https://static.rust-lang.org/rustup/archive/1.29.4/aarch64-apple-darwin/rustup-init
+            echo "217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8  rustup-init" | shasum -a 256 -c -
+            chmod +x rustup-init
+            ./rustup-init -y --profile minimal --no-modify-path --default-toolchain 1.99.1
+          fi
+          rustc -vV
+          cargo --version
+          python3 -m venv .ci-uv
+          .ci-uv/bin/python -m pip install --disable-pip-version-check uv==0.13.17
+          .ci-uv/bin/uv --version
+
+      - name: Build and test the wheel on Python 3.10 and 3.15
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          export PATH="$PWD/.ci-uv/bin:$HOME/.cargo/bin:$PATH"
+          export UV_PYTHON_PREFERENCE=only-managed
+          cd release-src
+          uv run --no-project --python 3.15 --with maturin==1.16.0 \
+            maturin build --locked --release --out dist
+          shopt -s nullglob
+          wheels=(dist/league_tools-"${RELEASE_TAG#v}"-cp310-abi3-macosx_*_arm64.whl)
+          [[ ${#wheels[@]} == 1 ]]
+          wheel="${wheels[0]}"
+          for py in 3.10 3.15; do
+            uv run --isolated --locked --only-group dev --python "$py" --with "./$wheel" python -I -c '
+          import platform
+          import sys
+          import pytest
+          from league_tools import _native
+          print(sys.version, platform.machine(), _native.__file__)
+          assert platform.machine() == "arm64"
+          sys.exit(pytest.main(["-q", "tests"]))'
+          done
+
+          # 两次试装通过后才把成品放进可下载目录。
+          unzip -p "$wheel" 'league_tools/_native*.so' > native-check.so
+          [[ "$(lipo -archs native-check.so)" == arm64 ]]
+          xcrun vtool -show-build native-check.so
+          cd dist
+          shasum -a 256 *.whl | tee SHA256SUMS
+          git rev-parse HEAD > source-commit.txt
+          zip -q -0 ../../macos-arm-release.zip *.whl SHA256SUMS source-commit.txt
+    artifacts:
+      - macos-arm-release.zip

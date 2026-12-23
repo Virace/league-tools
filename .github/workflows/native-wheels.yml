@@ -6,12 +6,22 @@ on:
       ref:
         type: string
         required: true
+      include_macos_arm:
+        type: boolean
+        default: true
+  workflow_dispatch:
+    inputs:
+      arm_ref:
+        description: "Build only the macOS ARM64 wheel at this release commit"
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: inputs.ref != ''
     name: ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -29,14 +39,11 @@ jobs:
           - platform: macos-intel
             runner: macos-15-intel
             tag: macosx_*_x86_64
-          - platform: macos-arm64
-            runner: macos-15
-            tag: macosx_*_arm64
     runs-on: ${{ matrix.runner }}
-    steps:
+    steps: &build-wheel
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || inputs.arm_ref }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@v8.2.0
 
@@ -74,3 +81,15 @@ jobs:
           name: native-wheel-${{ matrix.platform }}
           path: dist/league_tools-*-cp310-abi3-${{ matrix.tag }}.whl
           if-no-files-found: error
+
+  macos-arm:
+    if: inputs.include_macos_arm || inputs.arm_ref != ''
+    name: ${{ matrix.platform }}
+    strategy:
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-15
+            tag: macosx_*_arm64
+    runs-on: ${{ matrix.runner }}
+    steps: *build-wheel

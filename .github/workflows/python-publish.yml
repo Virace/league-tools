@@ -9,6 +9,13 @@ on:
         description: "Release tag to publish, for example v1.1.5"
         required: true
         type: string
+      arm_queue_minutes:
+        description: "Minutes to wait for a macOS ARM64 runner (1–60)"
+        type: string
+        default: "5"
+      reuse_release_run:
+        description: "Optional original Release run ID with all artifacts except macOS ARM64"
+        type: string
 
 permissions:
   contents: read
@@ -25,7 +32,12 @@ jobs:
         id: input
         env:
           TAG_NAME: ${{ github.event.release.tag_name || inputs.tag_name }}
+          ARM_QUEUE_MINUTES: ${{ inputs.arm_queue_minutes || '5' }}
         run: |
+          if [[ ! "$ARM_QUEUE_MINUTES" =~ ^([1-9]|[1-5][0-9]|60)$ ]]; then
+            echo "::error::Expected an ARM queue limit of 1–60 minutes"
+            exit 1
+          fi
           if [[ ! "$TAG_NAME" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Expected a release tag like v2.1.0"
             exit 1
@@ -85,6 +97,7 @@ jobs:
 
   release-build:
     name: Build and verify source distribution
+    if: inputs.reuse_release_run == ''
     runs-on: ubuntu-latest
     needs:
       - validate-release
@@ -107,10 +120,94 @@ jobs:
           if-no-files-found: error
 
   native-wheels:
+    if: inputs.reuse_release_run == ''
     needs: validate-release
     uses: ./.github/workflows/native-wheels.yml
     with:
       ref: ${{ needs.validate-release.outputs.commit }}
+      include_macos_arm: false
+
+  arm:
+    needs: [validate-release, release-build, native-wheels]
+    if: >-
+      ${{ !cancelled() && !failure() && needs.validate-release.result == 'success' &&
+          (inputs.reuse_release_run != '' ||
+           (needs.release-build.result == 'success' && needs.native-wheels.result == 'success')) }}
+    runs-on: ubuntu-latest
+    permissions: &arm-permissions
+      actions: write
+      contents: read
+    outputs: &arm-outputs
+      run_id: ${{ steps.arm.outputs.run_id || steps.codemagic.outputs.run_id }}
+      retry_at: ${{ !steps.codemagic.outputs.run_id && steps.arm.outputs.retry_at || '' }}
+    steps: &arm-steps
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Build macOS ARM64 in a separately cancellable run
+        id: arm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.validate-release.outputs.commit }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag_name }}
+          REUSE_RELEASE_RUN: ${{ inputs.reuse_release_run }}
+          ARM_QUEUE_MINUTES: ${{ inputs.arm_queue_minutes || '5' }}
+        run: python3 -I .github/scripts/release_macos_arm.py
+
+      - name: Use Codemagic M2 only after the first GitHub queue timeout
+        id: codemagic
+        if: ${{ steps.arm.outputs.retry_at && !env.RETRY_AT }}
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          CODEMAGIC_APP_ID: ${{ vars.CODEMAGIC_APP_ID }}
+          RELEASE_SHA: ${{ needs.validate-release.outputs.commit }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag_name }}
+        run: python3 -I .github/scripts/codemagic_arm.py
+
+      - name: Archive the verified M2 wheel in the parent run
+        if: steps.codemagic.outputs.run_id != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: codemagic-macos-arm64
+          path: verified-arm/*.whl
+          if-no-files-found: error
+
+  arm-retry-1:
+    needs: [validate-release, arm]
+    if: ${{ !cancelled() && !failure() && needs.arm.outputs.retry_at != '' }}
+    environment: &arm-delay
+      name: macos-arm-retry
+      deployment: false
+    runs-on: ubuntu-latest
+    permissions: *arm-permissions
+    env:
+      RETRY_AT: ${{ needs.arm.outputs.retry_at }}
+    outputs: *arm-outputs
+    steps: *arm-steps
+
+  arm-retry-2:
+    needs: [validate-release, arm-retry-1]
+    if: ${{ !cancelled() && !failure() && needs.arm-retry-1.outputs.retry_at != '' }}
+    environment: *arm-delay
+    runs-on: ubuntu-latest
+    permissions: *arm-permissions
+    env:
+      RETRY_AT: ${{ needs.arm-retry-1.outputs.retry_at }}
+    outputs: *arm-outputs
+    steps: *arm-steps
+
+  arm-retry-3:
+    needs: [validate-release, arm-retry-2]
+    if: ${{ !cancelled() && !failure() && needs.arm-retry-2.outputs.retry_at != '' }}
+    environment: *arm-delay
+    runs-on: ubuntu-latest
+    permissions: *arm-permissions
+    env:
+      RETRY_AT: ${{ needs.arm-retry-2.outputs.retry_at }}
+      LAST_ATTEMPT: "true"
+    outputs: *arm-outputs
+    steps: *arm-steps
 
   pypi-publish:
     name: Publish to PyPI (Trusted Publishing)
@@ -119,7 +216,16 @@ jobs:
       - validate-release
       - release-build
       - native-wheels
+      - arm
+      - arm-retry-1
+      - arm-retry-2
+      - arm-retry-3
+    if: >-
+      ${{ !cancelled() && !failure() &&
+          (needs.arm.outputs.run_id || needs.arm-retry-1.outputs.run_id ||
+           needs.arm-retry-2.outputs.run_id || needs.arm-retry-3.outputs.run_id) }}
     permissions:
+      actions: read
       id-token: write
     environment:
       name: pypi
@@ -128,29 +234,44 @@ jobs:
       - name: Retrieve source distribution
         uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_release_run || github.run_id }}
           name: release-sdist
           path: dist/
 
       - name: Retrieve tested native wheels
         uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_release_run || github.run_id }}
           pattern: native-wheel-*
           merge-multiple: true
+          path: dist/
+
+      - name: Retrieve the tested ARM wheel from this release's successful attempt
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.arm.outputs.run_id || needs.arm-retry-1.outputs.run_id || needs.arm-retry-2.outputs.run_id || needs.arm-retry-3.outputs.run_id }}
+          name: ${{ needs.arm.outputs.run_id == github.run_id && 'codemagic-macos-arm64' || 'native-wheel-macos-arm64' }}
           path: dist/
 
       - name: Check distribution set before publishing
         env:
           VERSION: ${{ needs.validate-release.outputs.version }}
+        shell: python
         run: |
-          shopt -s nullglob
-          prefix="dist/league_tools-$VERSION"
-          files=(dist/*)
-          wheels=("$prefix"-cp310-abi3-*.whl)
-          if [[ ${#files[@]} != 6 || ${#wheels[@]} != 5 || ! -f "$prefix.tar.gz" ]]; then
-            printf '%s\n' "${files[@]}"
-            echo "::error::Expected five native wheels and one sdist for $VERSION"
-            exit 1
-          fi
+          import os
+          from pathlib import Path
+
+          dist = Path("dist")
+          prefix = "league_tools-" + os.environ["VERSION"]
+          if len(list(dist.iterdir())) != 6 or not (dist / f"{prefix}.tar.gz").is_file():
+              raise SystemExit(f"Expected five native wheels and one sdist for {prefix}")
+          for tag in ("win_amd64", "manylinux*x86_64", "manylinux*aarch64", "macosx_*_x86_64", "macosx_*_arm64"):
+              wheels = list(dist.glob(f"{prefix}-cp310-abi3-{tag}.whl"))
+              if len(wheels) != 1 or not wheels[0].is_file():
+                  raise SystemExit(f"Expected exactly one wheel for {tag}")
 
       - name: Publish release distributions to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
