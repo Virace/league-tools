@@ -30,7 +30,7 @@ jobs:
             runner: macos-15-intel
             tag: macosx_*_x86_64
           - platform: macos-arm64
-            runner: macos-15
+            runner: macos-26
             tag: macosx_*_arm64
     runs-on: ${{ matrix.runner }}
     steps:
