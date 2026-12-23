@@ -268,13 +268,12 @@ impl<'a> Cursor<'a> {
             return Ok(Node::Unknown(kind));
         }
         Ok(match kind {
-            2 => {
-                self.skip(4)?;
-                Node::Sound {
-                    stream: self.u8()?,
-                    source: self.u32()?,
-                }
-            }
+            2 => Node::Sound {
+                // Wwise Silence 自行生成静音。保留源编号，但不能把它当成 WEM。
+                silent: self.u32()? == 0x0065_0002,
+                stream: self.u8()?,
+                source: self.u32()?,
+            },
             3 => Node::Action(self.action(version)?),
             4 => {
                 let count = self.u8()?;

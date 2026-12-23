@@ -5,7 +5,7 @@
 [![许可证](https://img.shields.io/pypi/l/league-tools.svg)](https://github.com/Virace/league-tools/blob/package/LICENSE)
 [![发布流程](https://github.com/Virace/league-tools/actions/workflows/python-publish.yml/badge.svg)](https://github.com/Virace/league-tools/actions/workflows/python-publish.yml)
 
-league-tools 3.0.0 提供英雄联盟 WAD、BIN、BNK、WPK 的读写与 Wwise 事件查询。Python 和浏览器共用 Rust 核心。
+league-tools 提供英雄联盟 WAD、BIN、BNK、WPK 的读写与 Wwise 事件查询。Python 和浏览器共用 Rust 核心。
 
 - Rust 共享核心，Python 追求极致性能，Web 追求最小 Wasm 体积。
 - Python 直接使用原生扩展，支持批量映射、按来源查询、媒体提取和 WAD v3.4 写回。
@@ -52,10 +52,10 @@ with WAD.from_source(source, name="DATA/FINAL/Champions/Yasuo.en_US.wad.client")
 
 ## 安装
 
-Python 3.0.0 支持标准 CPython 3.10 及以上版本。升级前请阅读[发布说明与迁移指南](https://github.com/Virace/league-tools/blob/package/docs/native_audio_migration.md)。
+Python 包 3.0.1 支持标准 CPython 3.10 及以上版本。升级前请阅读[发布说明与迁移指南](https://github.com/Virace/league-tools/blob/package/docs/native_audio_migration.md)。
 
 ```sh
-python -m pip install league-tools==3.0.0
+python -m pip install league-tools==3.0.1
 ```
 
 没有匹配的原生 wheel 时，源码构建需要 Rust 和 C 编译工具链。也可以在仓库根目录用 uv 和 Maturin 构建后安装。
@@ -66,7 +66,7 @@ uv build --python 3.15
 
 ```powershell
 # Windows x64 本地构建示例，在目标 Python 环境中运行
-python -m pip install ./dist/league_tools-3.0.0-cp310-abi3-win_amd64.whl
+python -m pip install ./dist/league_tools-3.0.1-cp310-abi3-win_amd64.whl
 ```
 
 3.0 没有通用 wheel 和运行时后端选择。已有调用需要移除 `set_backend` 等入口。`NativeHIRC` 仍可追加 Bank，修改已解析的 Python 对象视图不会改变 Rust 查询结果。参阅[迁移说明](docs/native_audio_migration.md)和[构建与验证](docs/development_testing.md)。

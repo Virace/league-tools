@@ -54,7 +54,7 @@ uv run --no-project --python 3.15 --with 'maturin[zig]==1.16.0' --with 'ziglang=
 以下 PowerShell 示例选择本次构建的 Windows x64 包。`--only-group dev` 只安装测试依赖，`--with` 加入指定 wheel，`python -I` 隔离当前目录和用户安装的包。真实样本按后文附加参数。已有其他版本的 `.venv` 时，无需切换或替换它。
 
 ```powershell
-$wheel = (Get-Item -LiteralPath './dist/league_tools-3.0.0-cp310-abi3-win_amd64.whl').FullName
+$wheel = (Get-Item -LiteralPath './dist/league_tools-3.0.1-cp310-abi3-win_amd64.whl').FullName
 foreach ($py in '3.10','3.15') {
     uv run --isolated --locked --only-group dev --python $py --with $wheel python -I -c "import league_tools as lt; print(lt.__file__, lt._native.__file__)"
     if ($LASTEXITCODE) { throw '未加载原生模块' }

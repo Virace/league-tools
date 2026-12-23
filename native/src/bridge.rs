@@ -94,7 +94,11 @@ impl PyBank {
                     values.set_item(id, *t)?;
                     continue;
                 }
-                Node::Sound { source, stream } => class.call1((id, *source, *stream))?,
+                Node::Sound {
+                    source,
+                    stream,
+                    silent,
+                } => class.call1((id, *source, *stream, *silent))?,
                 Node::Event(ids) | Node::Track(ids) => class.call1((id, ids))?,
                 Node::Action(a) => action(class, id, a)?,
                 Node::Container {
@@ -162,6 +166,7 @@ fn from_projection(kind: u8, obj: &Bound<'_, PyAny>) -> PyResult<Node> {
         2 => Node::Sound {
             source: obj.getattr("source_id")?.extract()?,
             stream: number("stream_type")?.unwrap_or_default().try_into()?,
+            silent: obj.hasattr("is_silence")? && obj.getattr("is_silence")?.extract()?,
         },
         3 => Node::Action(Action {
             kind: obj.getattr("action_type")?.extract()?,

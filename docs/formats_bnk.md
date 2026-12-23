@@ -93,8 +93,9 @@ class HIRCType(IntEnum):
 @dataclass
 class Sound:
     object_id: int  # 对象ID
-    source_id: int  # 音频源ID (对应WEM文件ID)
+    source_id: int  # 原始音频源 ID，插件源不一定有 WEM
     stream_type: int  # 流类型
+    is_silence: bool = False  # Wwise Silence 不使用媒体文件
 ```
 
 #### Event对象

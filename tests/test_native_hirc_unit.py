@@ -68,6 +68,28 @@ def _build_sound_payload(object_id: int, wem_id: int) -> bytes:
     )
 
 
+def test_silence_source_needs_no_media_even_in_a_mixed_event() -> None:
+    """取国服 16.24 DJ 娑娜的静音源字段，另组合一次普通播放。"""
+    nodes = [
+        _pack_hirc_object(2, struct.pack("<IIBII", 1, 0x00650002, 0, 78785573, 0)),
+        _pack_hirc_object(2, struct.pack("<IIBII", 2, 0x00040001, 2, 3432423, 0)),
+        _pack_hirc_object(3, struct.pack("<IHI4xII", 3, 0x0403, 1, 77, 0)),
+        _pack_hirc_object(3, struct.pack("<IHI4xII", 4, 0x0403, 2, 77, 0)),
+        _pack_hirc_object(4, _build_event_payload(5, [3])),
+        _pack_hirc_object(4, _build_event_payload(6, [3, 4])),
+    ]
+    data = _pack_section(b"BKHD", struct.pack("<6I", 145, 77, 0, 0, 250, 0))
+    data += _pack_section(b"HIRC", struct.pack("<I", len(nodes)) + b"".join(nodes))
+    graph = NativeHIRC.from_stream(data, name="voice")
+    sound = graph.banks["voice"].sounds[1]
+    assert sound.is_silence and sound.source_id == 78785573
+    silent = graph.resolve_playback(5).play
+    assert silent.status == "empty" and not silent.media_sources
+    mix = graph.resolve_playback(6).play
+    assert mix.status == "complete"
+    assert mix.referenced_ids == mix.media_ids == (3432423,)
+
+
 def test_prefetch_keeps_distinct_sounds_without_named_events() -> None:
     """缩减自国服 16.24 的 Viktor 24 双引用和 Map22 无事件名场景。"""
     media = 966553712

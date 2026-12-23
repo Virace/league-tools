@@ -16,6 +16,7 @@ pub enum Node {
     Sound {
         source: u32,
         stream: u8,
+        silent: bool,
     },
     Event(Vec<u32>),
     Action(Action),
@@ -45,9 +46,11 @@ impl Bank {
     /// 只枚举已确认版本的 Sound 声明，保留指向相同媒体的不同对象。
     pub fn prefetch_sounds(&self) -> impl Iterator<Item = (u32, u32, u8)> + '_ {
         self.order.iter().filter_map(|&id| match self.nodes[&id] {
-            Node::Sound { source, stream }
-                if league_tools_media::is_prefetch_sound(self.version?, stream, source) =>
-            {
+            Node::Sound {
+                source,
+                stream,
+                silent: false,
+            } if league_tools_media::is_prefetch_sound(self.version?, stream, source) => {
                 Some((id, source, stream))
             }
             _ => None,

@@ -65,7 +65,7 @@ pub extern "C" fn bank_objects(id: u32) -> i32 {
             out.num(*key);
             match &bank.nodes[key] {
                 Node::Unknown(kind) => out.0.extend([0, *kind]),
-                Node::Sound { source, stream } => {
+                Node::Sound { source, stream, .. } => {
                     out.0.push(2);
                     out.num(*source);
                     out.0.push(*stream);

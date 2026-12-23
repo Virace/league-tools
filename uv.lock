@@ -34,7 +34,7 @@ wheels = [
 
 [[package]]
 name = "league-tools"
-version = "3.0.0"
+version = "3.0.1"
 source = { editable = "." }
 
 [package.dev-dependencies]
