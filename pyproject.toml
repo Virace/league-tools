@@ -27,7 +27,7 @@ documentation = "https://github.com/Virace/league-tools/blob/package/docs/api_ba
 
 
 [build-system]
-requires = ["maturin==1.16.0"]
+requires = ["maturin==1.17.1"]
 build-backend = "maturin"
 
 [tool.maturin]
